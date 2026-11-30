@@ -6,17 +6,44 @@ const DB_FILE = path.join(DATA_DIR, 'db.json');
 try { fs.mkdirSync(DATA_DIR, { recursive: true }); } catch (e) {}
 
 /* ---------- persistent store ---------- */
+// Durable storage: set DATABASE_URL to a free Neon Postgres connection string and data survives restarts.
+// Without it, data is kept in a local file (lost when a free Render service restarts).
 let store = { docs: {}, users: {}, tokens: {} };
-try { store = Object.assign(store, JSON.parse(fs.readFileSync(DB_FILE, 'utf8'))); } catch (e) {}
-let saveT = null;
+const DBURL = process.env.DATABASE_URL || '';
+let SQL_URL = process.env.PB_SQL_URL || '';
+if (DBURL && !SQL_URL) { try { SQL_URL = 'https://' + new URL(DBURL).hostname + '/sql'; } catch (e) { console.error('bad DATABASE_URL'); } }
+async function sql(query, params) {
+  const r = await fetch(SQL_URL, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Neon-Connection-String': DBURL }, body: JSON.stringify({ query, params: params || [] }) });
+  if (!r.ok) throw new Error('sql ' + r.status + ' ' + (await r.text()).slice(0, 200));
+  return r.json();
+}
+async function loadStore() {
+  if (SQL_URL) {
+    await sql('create table if not exists pb_store (k text primary key, v jsonb not null)');
+    const r = await sql("select v from pb_store where k = 'main'");
+    if (r.rows && r.rows[0]) { const v = typeof r.rows[0].v === 'string' ? JSON.parse(r.rows[0].v) : r.rows[0].v; store = Object.assign(store, v); }
+    console.log('Loaded data from database:', Object.keys(store.users).length, 'accounts');
+  } else {
+    try { store = Object.assign(store, JSON.parse(fs.readFileSync(DB_FILE, 'utf8'))); } catch (e) {}
+    console.log('Using file storage (data is lost when the server restarts unless a disk or DATABASE_URL is set)');
+  }
+}
+let saveT = null, saving = false, dirty = false;
+async function flush() {
+  if (saving) { dirty = true; return; }
+  saving = true;
+  try {
+    if (SQL_URL) await sql("insert into pb_store (k, v) values ('main', $1::jsonb) on conflict (k) do update set v = excluded.v", [JSON.stringify(store)]);
+    else { fs.writeFileSync(DB_FILE + '.tmp', JSON.stringify(store)); fs.renameSync(DB_FILE + '.tmp', DB_FILE); }
+  } catch (e) { console.error('save failed', e.message); dirty = true; }
+  saving = false;
+  if (dirty) { dirty = false; saveSoon(); }
+}
 function saveSoon() {
   if (saveT) return;
-  saveT = setTimeout(() => {
-    saveT = null;
-    try { fs.writeFileSync(DB_FILE + '.tmp', JSON.stringify(store)); fs.renameSync(DB_FILE + '.tmp', DB_FILE); } catch (e) { console.error('save failed', e.message); }
-  }, 1500);
+  saveT = setTimeout(() => { saveT = null; flush(); }, 1500);
 }
-process.on('SIGTERM', () => { try { fs.writeFileSync(DB_FILE, JSON.stringify(store)); } catch (e) {} process.exit(0); });
+process.on('SIGTERM', async () => { try { await flush(); } catch (e) {} process.exit(0); });
 
 /* ---------- static files ---------- */
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json' };
@@ -242,4 +269,4 @@ function handleDb(c, m) {
   saveSoon(); notifyDb(p); r(true, {});
 }
 
-server.listen(PORT, () => console.log('PlanetBlox server on :' + PORT));
+loadStore().catch(e => console.error('load failed', e.message)).then(() => server.listen(PORT, () => console.log('PlanetBlox server on :' + PORT)));
