@@ -8,7 +8,7 @@ try { fs.mkdirSync(DATA_DIR, { recursive: true }); } catch (e) {}
 /* ---------- persistent store ---------- */
 // Durable storage: set DATABASE_URL to a free Neon Postgres connection string and data survives restarts.
 // Without it, data is kept in a local file (lost when a free Render service restarts).
-let store = { docs: {}, users: {}, tokens: {} };
+let store = { docs: {}, users: {}, tokens: {}, wallets: {} };
 const DBURL = process.env.DATABASE_URL || '';
 let SQL_URL = process.env.PB_SQL_URL || '';
 if (DBURL && !SQL_URL) { try { SQL_URL = 'https://' + new URL(DBURL).hostname + '/sql'; } catch (e) { console.error('bad DATABASE_URL'); } }
@@ -174,6 +174,53 @@ function pushSub(c, sid, s) {
   else send(c, { t: 'snap', sid, docs: listColl(c, s.path, s.where, s.limit) });
 }
 
+/* ---------- coins and shop ---------- */
+const FREE = { tc: ['#0d69ac', '#c4281c', '#287f47', '#6b327c', '#da8541', '#c4287a'], lc: ['#4b974b', '#1b2a35', '#7c5c46', '#f2f3f3', '#0d69ac', '#6b327c'], hc: ['#2b1d12', '#5a3a22'], sk: ['#f5cd30', '#ffdbac', '#e9b98a'] };
+const PREMIUM = { tc: ['#f5cd30', '#f2f3f3', '#1b2a35', '#7c5c46', '#00a6a6', '#a3d9ff'], lc: ['#c4281c', '#da8541', '#a3a2a5', '#111111'], hc: ['#c9a227', '#c4281c', '#f2f3f3', '#111111', '#6b327c', '#0d69ac'], sk: ['#c68642', '#8d5524', '#7fc97f'] };
+const HAT_PRICE = { none: 0, cap: 50, beanie: 50, tophat: 150, wizard: 200, crown: 500 };
+const GFX_PRICE = { none: 0, stripes: 40, star: 60, heart: 80 };
+function priceOf(field, v) {
+  if (field === 'ht') return v in HAT_PRICE ? HAT_PRICE[v] : null;
+  if (field === 'gf') return v in GFX_PRICE ? GFX_PRICE[v] : null;
+  if (!FREE[field]) return null;
+  v = String(v).toLowerCase();
+  if (FREE[field].includes(v)) return 0;
+  if (PREMIUM[field].includes(v)) return 20;
+  return null;
+}
+function wallet(uid) { return store.wallets[uid] || (store.wallets[uid] = { coins: 0, owned: [] }); }
+function sendWallet(c) { if (!c.uid) return send(c, { t: 'wallet', coins: 0, owned: [], guest: true }); const w = wallet(c.uid); send(c, { t: 'wallet', coins: w.coins, owned: w.owned }); }
+function pushWallet(uid) { clients.forEach(c => { if (c.uid === uid) sendWallet(c); }); }
+function lookAllowed(uid, d) {
+  const w = wallet(uid);
+  for (const f of ['tc', 'lc', 'hc', 'sk', 'ht', 'gf']) {
+    if (d[f] === undefined) continue;
+    const p = priceOf(f, d[f]); if (p === null) return false;
+    if (p > 0 && !w.owned.includes(f + ':' + String(d[f]).toLowerCase())) return false;
+  }
+  return true;
+}
+function earn(c, k) {
+  if (!c.uid) return;
+  const now = Date.now(); c.bucket = Math.min(8, (c.bucket === undefined ? 8 : c.bucket) + (now - (c.bt || now)) / 1200); c.bt = now;
+  let n = 0;
+  if (k === 'coin') { if (c.bucket >= 1) { c.bucket -= 1; n = 1; } }
+  else if (k === 'win') { if (now - (c.lastWin || 0) > 20000) { c.lastWin = now; n = 25; } }
+  if (!n) return;
+  const w = wallet(c.uid); w.coins += n; saveSoon(); pushWallet(c.uid);
+}
+function buy(c, m) {
+  const r = (ok, err) => send(c, { t: 'dbr', id: m.id, ok, err });
+  if (!c.uid) return r(false, 'not_signed_in');
+  const key = String(m.item || ''), i = key.indexOf(':'); if (i < 1) return r(false, 'invalid_argument');
+  const f = key.slice(0, i), v = key.slice(i + 1).toLowerCase(), p = priceOf(f, v);
+  if (p === null) return r(false, 'invalid_argument');
+  const w = wallet(c.uid), k = f + ':' + v;
+  if (p === 0 || w.owned.includes(k)) return r(true);
+  if (w.coins < p) return r(false, 'not_enough_coins');
+  w.coins -= p; w.owned.push(k); saveSoon(); pushWallet(c.uid); r(true);
+}
+
 /* ---------- accounts ---------- */
 const hash = (pw, salt) => crypto.scryptSync(pw, salt, 32).toString('hex');
 function newToken(uid) { const t = crypto.randomBytes(24).toString('hex'); store.tokens[t] = { uid, ts: Date.now() }; saveSoon(); return t; }
@@ -185,6 +232,7 @@ function authReply(c, id, uid, token) {
   const prof = store.docs['profiles/' + uid] || null;
   c.uid = uid;
   send(c, { t: 'auth', id, ok: true, uid, token, profile: prof });
+  sendWallet(c);
 }
 function handleAuth(c, m) {
   if (authLimited(c)) return send(c, { t: 'auth', id: m.id, ok: false, err: 'Too many tries. Wait a few minutes.' });
@@ -221,7 +269,9 @@ function onText(c, s) {
   if (!m || typeof m !== 'object') return;
   switch (m.t) {
     case 'auth': return handleAuth(c, m);
-    case 'logout': if (m.token) { delete store.tokens[m.token]; saveSoon(); } c.uid = null; c.subs.forEach((sub, sid) => pushSub(c, sid, sub)); return;
+    case 'earn': return earn(c, m.k);
+    case 'buy': return buy(c, m);
+    case 'logout': if (m.token) { delete store.tokens[m.token]; saveSoon(); } c.uid = null; sendWallet(c); c.subs.forEach((sub, sid) => pushSub(c, sid, sub)); return;
     case 'join': if (typeof m.room === 'string' && /^[A-Za-z0-9_\-]{1,64}$/.test(m.room) && !c.rooms.has(m.room)) joinRoom(c, m.room); return;
     case 'leave': return leaveRoom(c, String(m.room));
     case 'pres': {
@@ -262,6 +312,7 @@ function handleDb(c, m) {
   if (m.op === 'set' || m.op === 'update') {
     const d = m.data; if (!d || typeof d !== 'object' || Array.isArray(d)) return r(false, { err: 'invalid_argument' });
     if (JSON.stringify(d).length > 900000) return r(false, { err: 'quota_exceeded' });
+    if (p.startsWith('profiles/') && !lookAllowed(c.uid, d)) return r(false, 'not_owned');
     if (p.startsWith('profiles/') && (d.name !== undefined)) { const cur = store.docs[p]; if (cur && cur.name !== d.name) return r(false, { err: 'invalid_argument' }); }
     store.docs[p] = m.op === 'set' ? d : Object.assign({}, store.docs[p] || {}, d);
   } else if (m.op === 'delete') delete store.docs[p];
