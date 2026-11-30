@@ -8,7 +8,7 @@ try { fs.mkdirSync(DATA_DIR, { recursive: true }); } catch (e) {}
 /* ---------- persistent store ---------- */
 // Durable storage: set DATABASE_URL to a free Neon Postgres connection string and data survives restarts.
 // Without it, data is kept in a local file (lost when a free Render service restarts).
-let store = { docs: {}, users: {}, tokens: {}, wallets: {} };
+let store = { docs: {}, users: {}, tokens: {}, wallets: {}, bans: {}, mods: [] };
 const DBURL = process.env.DATABASE_URL || '';
 let SQL_URL = process.env.PB_SQL_URL || '';
 let pgPool = null;
@@ -229,6 +229,35 @@ function buy(c, m) {
   w.coins -= p; w.owned.push(k); saveSoon(); pushWallet(c.uid); r(true);
 }
 
+/* ---------- moderators ---------- */
+// Moderators come from the MODS environment variable (comma separated usernames) plus the saved list.
+const envMods = () => String(process.env.MODS || '').toLowerCase().split(',').map(x => x.trim()).filter(Boolean);
+function nameOf(uid) { const p = store.docs['profiles/' + uid]; return p && p.name; }
+function isMod(uid) { const n = (nameOf(uid) || '').toLowerCase(); return !!n && (envMods().includes(n) || (store.mods || []).includes(n)); }
+function handleMod(c, m) {
+  const r = (ok, err) => send(c, { t: 'dbr', id: m.id, ok, err });
+  if (!c.uid || !isMod(c.uid)) return r(false, 'not_mod');
+  const target = String(m.target || '').toLowerCase().replace(/[^a-z0-9_]/g, '');
+  const u = store.users[target];
+  if (m.cmd === 'deletegame') {
+    const id = String(m.target || '');
+    for (const k of Object.keys(store.docs)) {
+      if (/^games\/[^\/]+$/.test(k) && Array.isArray(store.docs[k].list) && store.docs[k].list.some(g => g && g.id === id)) {
+        store.docs[k] = Object.assign({}, store.docs[k], { list: store.docs[k].list.filter(g => !(g && g.id === id)) });
+        delete store.docs[k + '/b/' + id]; saveSoon(); notifyDb(k); notifyDb(k + '/b/' + id); return r(true);
+      }
+    }
+    return r(false, 'not_found');
+  }
+  if (!u) return r(false, 'not_found');
+  if (isMod(u.uid)) return r(false, 'cannot_target_mod');
+  if (m.cmd === 'unban') { delete store.bans[u.uid]; saveSoon(); return r(true); }
+  if (m.cmd !== 'kick' && m.cmd !== 'ban') return r(false, 'invalid_argument');
+  if (m.cmd === 'ban') { store.bans[u.uid] = Date.now(); for (const t of Object.keys(store.tokens)) if (store.tokens[t].uid === u.uid) delete store.tokens[t]; saveSoon(); }
+  clients.forEach(o => { if (o.uid === u.uid) { send(o, { t: 'kicked', ban: m.cmd === 'ban' }); if (m.cmd === 'ban') o.uid = null; [...o.rooms.keys()].filter(n => n !== '_lobby').forEach(n => leaveRoom(o, n)); } });
+  r(true);
+}
+
 /* ---------- accounts ---------- */
 const hash = (pw, salt) => crypto.scryptSync(pw, salt, 32).toString('hex');
 function newToken(uid) { const t = crypto.randomBytes(24).toString('hex'); store.tokens[t] = { uid, ts: Date.now() }; saveSoon(); return t; }
@@ -237,9 +266,10 @@ const authFails = new Map();
 function authLimited(c) { const k = c.socket.remoteAddress, n = (authFails.get(k) || 0); return n > 12; }
 setInterval(() => authFails.clear(), 10 * 60 * 1000);
 function authReply(c, id, uid, token) {
+  if (store.bans[uid]) return send(c, { t: 'auth', id, ok: false, err: 'This account has been banned.' });
   const prof = store.docs['profiles/' + uid] || null;
   c.uid = uid;
-  send(c, { t: 'auth', id, ok: true, uid, token, profile: prof });
+  send(c, { t: 'auth', id, ok: true, uid, token, profile: prof, mod: isMod(uid) });
   sendWallet(c);
 }
 function handleAuth(c, m) {
@@ -277,6 +307,7 @@ function onText(c, s) {
   if (!m || typeof m !== 'object') return;
   switch (m.t) {
     case 'auth': return handleAuth(c, m);
+    case 'mod': return handleMod(c, m);
     case 'earn': return earn(c, m.k);
     case 'buy': return buy(c, m);
     case 'logout': if (m.token) { delete store.tokens[m.token]; saveSoon(); } c.uid = null; sendWallet(c); c.subs.forEach((sub, sid) => pushSub(c, sid, sub)); return;
@@ -286,6 +317,7 @@ function onText(c, s) {
       const e = c.rooms.get(m.room); if (!e || !m.p || typeof m.p !== 'object') return;
       if (JSON.stringify(m.p).length > 2000) return;
       Object.assign(e.presence, m.p);
+      if (c.uid && isMod(c.uid)) e.presence.md = 1; else delete e.presence.md;
       if (m.room === '_lobby') return broadcastPeers(m.room, [], []);
       rooms.get(m.room).forEach((o, peer) => { if (peer !== c.peer) send(o.c, { t: 'peers', room: m.room, peers: [{ peer: c.peer, isMe: false, presence: e.presence }], joined: [], left: [] }); });
       return;

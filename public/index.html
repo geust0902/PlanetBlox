@@ -372,7 +372,7 @@ label.f{display:flex;flex-direction:column;gap:4px;font-weight:700;font-size:12p
         setConn(true);
       };
       if(token){
-        var id=nid++;pend[id]={res:function(m){if(m.ok){uid=m.uid;profile=m.profile;token=m.token;}else{token=null;uid=null;try{localStorage.removeItem('pb-token');}catch(e){}}authCbs.forEach(function(f){f();});after();},rej:function(){after();}};
+        var id=nid++;pend[id]={res:function(m){if(m.ok){uid=m.uid;profile=m.profile;token=m.token;window.PBAUTH&&(window.PBAUTH.isMod=!!m.mod);}else{token=null;uid=null;try{localStorage.removeItem('pb-token');}catch(e){}}authCbs.forEach(function(f){f();});after();},rej:function(){after();}};
         ws.send(JSON.stringify({t:'auth',op:'resume',token:token,id:id}));
       }else after();
     };
@@ -381,6 +381,7 @@ label.f{display:flex;flex-direction:column;gap:4px;font-weight:700;font-size:12p
       if(m.t==='auth'||m.t==='dbr'){var p=pend[m.id];if(p){delete pend[m.id];m.ok?p.res(m):(m.t==='auth'?p.res(m):p.rej({code:m.err||'error'}));}return;}
       if(m.t==='peers'){var r=rooms[m.room];if(r)r.peersCbs.forEach(function(f){try{f({peers:m.peers,joined:m.joined,left:m.left});}catch(e){console.error(e);}});return;}
       if(m.t==='ev'){var r2=rooms[m.room];if(r2)(r2.evCbs[m.topic]||[]).forEach(function(f){try{f({peer:m.peer,isMe:false,data:m.data});}catch(e){console.error(e);}});return;}
+      if(m.t==='kicked'){if(window.__pbKicked)window.__pbKicked(!!m.ban);return;}
       if(m.t==='wallet'){W.coins=m.coins|0;W.owned=Array.isArray(m.owned)?m.owned:[];walCbs.forEach(function(f){try{f();}catch(x){}});return;}
       if(m.t==='snap'){var s=subs[m.sid];if(s)s.cbs.forEach(function(f){try{f(m);}catch(e){console.error(e);}});}
     };
@@ -441,11 +442,13 @@ label.f{display:flex;flex-direction:column;gap:4px;font-weight:700;font-size:12p
     return Promise.resolve(null);
   }};
   /* accounts */
-  function done(m){if(m.ok){uid=m.uid;profile=m.profile;token=m.token;try{localStorage.setItem('pb-token',token);}catch(e){}return {ok:true,uid:uid,profile:profile};}return {ok:false,err:m.err||'Something went wrong.'};}
+  function done(m){if(m.ok){window.PBAUTH.isMod=!!m.mod;uid=m.uid;profile=m.profile;token=m.token;try{localStorage.setItem('pb-token',token);}catch(e){}return {ok:true,uid:uid,profile:profile};}return {ok:false,err:m.err||'Something went wrong.'};}
   window.PBAUTH={
     get uid(){return uid;},get profile(){return profile;},
     onResume:function(f){authCbs.push(f);},
     get coins(){return W.coins;},get owned(){return W.owned;},onWallet:function(f){walCbs.push(f);},
+    isMod:false,
+    mod:function(cmd,target){return req({t:'mod',cmd:cmd,target:target}).then(function(){return {ok:true};},function(x){return {ok:false,err:x&&x.code};});},
     earn:function(k){tx({t:'earn',k:k});},
     buy:function(item){return req({t:'buy',item:item}).then(function(){return {ok:true};},function(e){return {ok:false,err:e&&e.code};});},
     login:function(name,pw){return req({t:'auth',op:'login',name:name,pw:pw}).then(done,function(){return {ok:false,err:'Cannot reach the server.'};});},
@@ -940,6 +943,12 @@ window.addEventListener('keydown',function(e){
     if(e.code==='Enter'){
       var v=chatIn.value.trim();chatIn.value='';chatIn.blur();
       if(v){
+        var mc=v.match(/^\/(kick|ban|unban|deletegame)\s+(\S+)/i);
+        if(mc){
+          if(!(window.PBAUTH&&PBAUTH.isMod)){sys('Only moderators can do that.');}
+          else PBAUTH.mod(mc[1].toLowerCase(),mc[2]).then(function(r){sys(r.ok?'Done: '+mc[1]+' '+mc[2]:'Could not '+mc[1]+' '+mc[2]+' ('+(r.err||'error')+').');});
+          return;
+        }
         var m=v.match(/^\/e\s+(\w+)/i);
         if(m){var em=m[1].toLowerCase();if(em==='dance'||em==='wave'){me.emote=em;}else sys('Unknown emote. Try /e dance or /e wave.');}
         else{sendSay(v);}
@@ -1222,7 +1231,7 @@ function sendSay(t){
   if(net.room)net.room.presence({say:{k:++net.sayK,t:t}}).catch(noop);
 }
 function applyRemote(rm,pr){
-  var e=rm.e,n=cleanName(pr.n)||'Player';
+  var e=rm.e,n=(pr.md?'[MOD] ':'')+(cleanName(pr.n)||'Player');
   if(n!==e.name){e.name=n;e.tag.lastChild.textContent=n;boardDirty=true;}
   var lkKey=JSON.stringify(pr.lk||{});
   if(lkKey!==rm.lkKey){rm.lkKey=lkKey;e.setLook(parseLook(pr.lk));}
@@ -1529,7 +1538,8 @@ function renderPicker(gBox,sBox,state){
 var gS={g:'boy',tc:'#111111',guest:true},aS={g:'boy',tc:TORSOS[0]};
 function enterSite(ident){
   acct.mode=ident.mode;acct.uid=ident.uid||null;acct.name=ident.name;acct.gender=ident.gender;acct.tc=ident.tc;
-  me.name=ident.name;me.tag.lastChild.textContent=ident.name;
+  var shown=((window.PBAUTH&&PBAUTH.isMod&&ident.mode==='user')?'[MOD] ':'')+ident.name;
+  me.name=ident.name;me.tag.lastChild.textContent=shown;
   me.setLook(ident.look||(ident.mode==='guest'?guestLook(ident.gender):mkLook(ident.gender,ident.tc)));
   $('who').textContent=ident.name+(ident.mode==='guest'?' (guest)':'');
   $('login').classList.add('gone');$('site').classList.remove('gone');
@@ -1963,6 +1973,11 @@ $('stSave').onclick=async function(){
   try{await writeGame(d,recs,d.pub);studio.dirty=false;d.existing=true;toast(d.pub?'Saved. Your game is public.':'Saved as a private game.');}
   catch(e){toast(dbErr(e));}
   $('stSave').disabled=false;
+};
+window.__pbKicked=function(ban){
+  try{if(started)leaveGame();}catch(e){}
+  toast(ban?'You have been banned.':'A moderator removed you from the server.');
+  if(ban)logout();
 };
 function leaveGame(){
   if(!started)return;
