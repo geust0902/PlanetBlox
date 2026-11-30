@@ -1,0 +1,273 @@
+services:
+  - type: web
+    name: planetblox-online-2026
+    runtime: node
+    plan: free
+    buildCommand: "echo no build"
+    startCommand: node server.js
+    healthCheckPath: /health
+
+// PlanetBlox server: static game + WebSocket (rooms, database, accounts). No dependencies.
+const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto');
+const PORT = process.env.PORT || 3000;
+const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
+const DB_FILE = path.join(DATA_DIR, 'db.json');
+try { fs.mkdirSync(DATA_DIR, { recursive: true }); } catch (e) {}
+
+/* ---------- persistent store ---------- */
+let store = { docs: {}, users: {}, tokens: {} };
+try { store = Object.assign(store, JSON.parse(fs.readFileSync(DB_FILE, 'utf8'))); } catch (e) {}
+let saveT = null;
+function saveSoon() {
+  if (saveT) return;
+  saveT = setTimeout(() => {
+    saveT = null;
+    try { fs.writeFileSync(DB_FILE + '.tmp', JSON.stringify(store)); fs.renameSync(DB_FILE + '.tmp', DB_FILE); } catch (e) { console.error('save failed', e.message); }
+  }, 1500);
+}
+process.on('SIGTERM', () => { try { fs.writeFileSync(DB_FILE, JSON.stringify(store)); } catch (e) {} process.exit(0); });
+
+/* ---------- static files ---------- */
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json' };
+const server = http.createServer((req, res) => {
+  const u = req.url.split('?')[0];
+  if (u === '/health') { res.writeHead(200); return res.end('ok'); }
+  const f = path.join(__dirname, 'public', u === '/' ? 'index.html' : path.normalize(u).replace(/^(\.\.[\/\\])+/, ''));
+  if (!f.startsWith(path.join(__dirname, 'public'))) { res.writeHead(403); return res.end(); }
+  fs.readFile(f, (err, d) => {
+    if (err) { res.writeHead(404); return res.end('Not found'); }
+    res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+    res.end(d);
+  });
+});
+
+/* ---------- minimal WebSocket ---------- */
+const clients = new Set();
+server.on('upgrade', (req, socket) => {
+  if (req.url.split('?')[0] !== '/ws' || !req.headers['sec-websocket-key']) return socket.destroy();
+  const accept = crypto.createHash('sha1').update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+  socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n');
+  socket.setNoDelay(true);
+  const c = { socket, buf: Buffer.alloc(0), peer: crypto.randomBytes(6).toString('hex'), uid: null, rooms: new Map(), subs: new Map(), msgs: 0, winStart: Date.now(), frag: null, alive: true };
+  clients.add(c);
+  socket.on('data', d => {
+    c.buf = Buffer.concat([c.buf, d]);
+    if (c.buf.length > 4e6) return socket.destroy();
+    parseFrames(c);
+  });
+  socket.on('close', () => drop(c));
+  socket.on('error', () => drop(c));
+});
+function parseFrames(c) {
+  for (;;) {
+    const b = c.buf; if (b.length < 2) return;
+    const fin = !!(b[0] & 0x80), op = b[0] & 15, masked = !!(b[1] & 0x80); let len = b[1] & 127, off = 2;
+    if (len === 126) { if (b.length < 4) return; len = b.readUInt16BE(2); off = 4; }
+    else if (len === 127) { if (b.length < 10) return; len = Number(b.readBigUInt64BE(2)); off = 10; }
+    if (len > 2e6) return c.socket.destroy();
+    if (!masked) return c.socket.destroy();
+    if (b.length < off + 4 + len) return;
+    const mask = b.slice(off, off + 4), p = Buffer.from(b.slice(off + 4, off + 4 + len));
+    for (let i = 0; i < p.length; i++) p[i] ^= mask[i & 3];
+    c.buf = b.slice(off + 4 + len);
+    if (op === 8) { try { c.socket.end(); } catch (e) {} return; }
+    if (op === 9) { frame(c, 10, p); continue; }
+    if (op === 10) { c.alive = true; continue; }
+    if (op === 1 || op === 0 || op === 2) {
+      c.frag = c.frag ? Buffer.concat([c.frag, p]) : p;
+      if (fin) { const s = c.frag.toString('utf8'); c.frag = null; onText(c, s); }
+    }
+  }
+}
+function frame(c, op, p) {
+  if (c.socket.destroyed) return;
+  const n = p.length; let h;
+  if (n < 126) h = Buffer.from([0x80 | op, n]);
+  else if (n < 65536) { h = Buffer.alloc(4); h[0] = 0x80 | op; h[1] = 126; h.writeUInt16BE(n, 2); }
+  else { h = Buffer.alloc(10); h[0] = 0x80 | op; h[1] = 127; h.writeBigUInt64BE(BigInt(n), 2); }
+  try { c.socket.write(Buffer.concat([h, p])); } catch (e) {}
+}
+function send(c, o) { frame(c, 1, Buffer.from(JSON.stringify(o))); }
+setInterval(() => { clients.forEach(c => { if (!c.alive) return c.socket.destroy(); c.alive = false; frame(c, 9, Buffer.alloc(0)); }); }, 30000);
+
+/* ---------- rooms ---------- */
+const rooms = new Map(); // name -> Map(peer -> {c, presence})
+function roomSnapshot(name, c) {
+  const r = rooms.get(name); if (!r) return [];
+  return [...r.entries()].map(([peer, e]) => ({ peer, isMe: peer === c.peer, sameTab: peer === c.peer, presence: e.presence }));
+}
+function broadcastPeers(name, joined, left) {
+  const r = rooms.get(name); if (!r) return;
+  r.forEach(e => {
+    send(e.c, { t: 'peers', room: name, peers: roomSnapshot(name, e.c), joined: joined.map(p => ({ peer: p, isMe: p === e.c.peer })), left: left.map(p => ({ peer: p, isMe: false })) });
+  });
+}
+function joinRoom(c, name) {
+  if (c.rooms.size >= 4) return;
+  let r = rooms.get(name); if (!r) rooms.set(name, r = new Map());
+  const e = { c, presence: {} }; r.set(c.peer, e); c.rooms.set(name, e);
+  broadcastPeers(name, [c.peer], []);
+}
+function leaveRoom(c, name) {
+  const r = rooms.get(name); if (!r || !c.rooms.has(name)) return;
+  r.delete(c.peer); c.rooms.delete(name);
+  if (!r.size) rooms.delete(name); else broadcastPeers(name, [], [c.peer]);
+  // peers leaving: remote listeners also need the left peer's snapshot-less entry
+}
+function drop(c) {
+  if (!clients.has(c)) return;
+  clients.delete(c);
+  [...c.rooms.keys()].forEach(n => leaveRoom(c, n));
+}
+
+/* ---------- database ---------- */
+const PATH_RE = /^[A-Za-z0-9_\-]{1,64}(\/[A-Za-z0-9_\-]{1,64}){0,5}$/;
+const parent = p => p.split('/').slice(0, -1).join('/');
+function canRead(c, p) { const m = p.match(/^data\/users\/([^\/]+)/); return !m || m[1] === c.uid; }
+function canWrite(c, p) {
+  if (!c.uid) return false;
+  const s = p.split('/');
+  if (s[0] === 'profiles' || s[0] === 'friends' || s[0] === 'games') return s[1] === c.uid && s.length >= 2;
+  if (s[0] === 'data' && s[1] === 'users') return s[2] === c.uid && s.length >= 3;
+  return false;
+}
+function listColl(c, coll, where, limit) {
+  const depth = coll.split('/').length + 1, pre = coll + '/';
+  let out = [];
+  for (const k in store.docs) {
+    if (k.startsWith(pre) && k.split('/').length === depth && canRead(c, k)) out.push({ id: k.slice(pre.length), data: store.docs[k] });
+  }
+  if (where) out = out.filter(d => {
+    const v = d.data ? d.data[where[0]] : undefined;
+    if (where[1] === '==') return v === where[2];
+    if (where[1] === 'array-contains') return Array.isArray(v) && v.includes(where[2]);
+    return false;
+  });
+  return out.slice(0, Math.min(limit || 500, 500));
+}
+function notifyDb(path) {
+  clients.forEach(c => c.subs.forEach((s, sid) => {
+    if (s.kind === 'doc' ? s.path === path : (parent(path) === s.path || false)) pushSub(c, sid, s);
+  }));
+}
+function pushSub(c, sid, s) {
+  if (!canRead(c, s.path + (s.kind === 'doc' ? '' : '/x'))) return send(c, { t: 'snap', sid, docs: [], doc: null });
+  if (s.kind === 'doc') send(c, { t: 'snap', sid, doc: { id: s.path.split('/').pop(), exists: s.path in store.docs, data: store.docs[s.path] || null } });
+  else send(c, { t: 'snap', sid, docs: listColl(c, s.path, s.where, s.limit) });
+}
+
+/* ---------- accounts ---------- */
+const hash = (pw, salt) => crypto.scryptSync(pw, salt, 32).toString('hex');
+function newToken(uid) { const t = crypto.randomBytes(24).toString('hex'); store.tokens[t] = { uid, ts: Date.now() }; saveSoon(); return t; }
+const clean = s => String(s == null ? '' : s).replace(/[^A-Za-z0-9_]/g, '').slice(0, 16);
+const authFails = new Map();
+function authLimited(c) { const k = c.socket.remoteAddress, n = (authFails.get(k) || 0); return n > 12; }
+setInterval(() => authFails.clear(), 10 * 60 * 1000);
+function authReply(c, id, uid, token) {
+  const prof = store.docs['profiles/' + uid] || null;
+  c.uid = uid;
+  send(c, { t: 'auth', id, ok: true, uid, token, profile: prof });
+}
+function handleAuth(c, m) {
+  if (authLimited(c)) return send(c, { t: 'auth', id: m.id, ok: false, err: 'Too many tries. Wait a few minutes.' });
+  const fail = e => { authFails.set(c.socket.remoteAddress, (authFails.get(c.socket.remoteAddress) || 0) + 1); send(c, { t: 'auth', id: m.id, ok: false, err: e }); };
+  if (m.op === 'resume') {
+    const t = store.tokens[m.token];
+    if (!t) return send(c, { t: 'auth', id: m.id, ok: false, err: 'expired' });
+    return authReply(c, m.id, t.uid, m.token);
+  }
+  const name = clean(m.name), pw = String(m.pw || '');
+  if (!/^[A-Za-z0-9_]{3,16}$/.test(name)) return fail('Use 3 to 16 letters, numbers or underscores.');
+  if (pw.length < 4 || pw.length > 100) return fail('Password must be at least 4 characters.');
+  const lower = name.toLowerCase();
+  if (m.op === 'register') {
+    if (store.users[lower]) return fail('That username is taken.');
+    if (Object.keys(store.users).length > 20000) return fail('The server is full.');
+    const uid = crypto.randomBytes(8).toString('hex'), salt = crypto.randomBytes(16).toString('hex');
+    store.users[lower] = { uid, salt, h: hash(pw, salt) };
+    store.docs['profiles/' + uid] = { name, lower, ge: m.ge === 'girl' ? 'girl' : 'boy', tc: /^#[0-9a-fA-F]{6}$/.test(m.tc) ? m.tc : '#0d69ac', ts: Date.now() };
+    saveSoon(); notifyDb('profiles/' + uid);
+    return authReply(c, m.id, uid, newToken(uid));
+  }
+  const u = store.users[lower];
+  if (!u || hash(pw, u.salt) !== u.h) return fail('Wrong username or password.');
+  authReply(c, m.id, u.uid, newToken(u.uid));
+}
+
+/* ---------- message router ---------- */
+function onText(c, s) {
+  const now = Date.now();
+  if (now - c.winStart > 1000) { c.winStart = now; c.msgs = 0; }
+  if (++c.msgs > 120) return;
+  let m; try { m = JSON.parse(s); } catch (e) { return; }
+  if (!m || typeof m !== 'object') return;
+  switch (m.t) {
+    case 'auth': return handleAuth(c, m);
+    case 'logout': if (m.token) { delete store.tokens[m.token]; saveSoon(); } c.uid = null; c.subs.forEach((sub, sid) => pushSub(c, sid, sub)); return;
+    case 'join': if (typeof m.room === 'string' && /^[A-Za-z0-9_\-]{1,64}$/.test(m.room) && !c.rooms.has(m.room)) joinRoom(c, m.room); return;
+    case 'leave': return leaveRoom(c, String(m.room));
+    case 'pres': {
+      const e = c.rooms.get(m.room); if (!e || !m.p || typeof m.p !== 'object') return;
+      if (JSON.stringify(m.p).length > 2000) return;
+      Object.assign(e.presence, m.p);
+      if (m.room === '_lobby') return broadcastPeers(m.room, [], []);
+      rooms.get(m.room).forEach((o, peer) => { if (peer !== c.peer) send(o.c, { t: 'peers', room: m.room, peers: [{ peer: c.peer, isMe: false, presence: e.presence }], joined: [], left: [] }); });
+      return;
+    }
+    case 'emit': {
+      const r = rooms.get(m.room); if (!r || !c.rooms.has(m.room) || !/^[a-z]{1,8}$/.test(m.topic || '')) return;
+      if (JSON.stringify(m.data || null).length > 20000) return;
+      r.forEach((e, peer) => { if (peer !== c.peer) send(e.c, { t: 'ev', room: m.room, topic: m.topic, peer: c.peer, data: m.data }); });
+      return;
+    }
+    case 'sub': {
+      if (typeof m.path !== 'string' || !PATH_RE.test(m.path) || c.subs.size > 40) return;
+      const s = { kind: m.kind === 'doc' ? 'doc' : 'coll', path: m.path, where: Array.isArray(m.where) ? m.where : null, limit: m.limit | 0 };
+      c.subs.set(m.sid, s); pushSub(c, m.sid, s); return;
+    }
+    case 'unsub': c.subs.delete(m.sid); return;
+    case 'db': return handleDb(c, m);
+  }
+}
+function handleDb(c, m) {
+  const r = (ok, extra) => send(c, Object.assign({ t: 'dbr', id: m.id, ok }, extra));
+  const p = m.path;
+  if (typeof p !== 'string' || !PATH_RE.test(p)) return r(false, { err: 'invalid_argument' });
+  if (m.op === 'get') { if (!canRead(c, p)) return r(true, { exists: false }); return r(true, { exists: p in store.docs, data: store.docs[p] || null }); }
+  if (m.op === 'list') return r(true, { docs: listColl(c, p, m.where || null, m.limit) });
+  if (!canWrite(c, p)) return r(false, { err: 'invalid_argument' });
+  if (m.op === 'set' || m.op === 'update') {
+    const d = m.data; if (!d || typeof d !== 'object' || Array.isArray(d)) return r(false, { err: 'invalid_argument' });
+    if (JSON.stringify(d).length > 900000) return r(false, { err: 'quota_exceeded' });
+    if (p.startsWith('profiles/') && (d.name !== undefined)) { const cur = store.docs[p]; if (cur && cur.name !== d.name) return r(false, { err: 'invalid_argument' }); }
+    store.docs[p] = m.op === 'set' ? d : Object.assign({}, store.docs[p] || {}, d);
+  } else if (m.op === 'delete') delete store.docs[p];
+  else return r(false, { err: 'invalid_argument' });
+  saveSoon(); notifyDb(p); r(true, {});
+}
+
+server.listen(PORT, () => console.log('PlanetBlox server on :' + PORT));
+
+{
+  "name": "planetblox-server",
+  "version": "1.0.0",
+  "private": true,
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=18" }
+}
+
+# PlanetBlox server
+
+Runs the game website and the online servers (rooms, accounts, friends, saved games). No dependencies.
+
+## Put it on Render (free)
+1. Create a GitHub account if you do not have one. Make a new repository and upload everything in this folder (server.js, package.json, render.yaml, the public folder).
+2. Go to render.com, sign up, click New > Blueprint (or New > Web Service), pick that repository.
+   Settings if asked: Runtime Node, Build Command `echo no build`, Start Command `node server.js`, Plan Free.
+3. The service is named planetblox-online-2026, so its address should be https://planetblox-online-2026.onrender.com. That link is the public game and PlanetBlox.exe already points to it. If Render says the name is taken and gives a different address, tell Claude and the exe will be rebuilt with it.
+
+## Good to know
+- Free Render services sleep after 15 minutes with no visitors and take up to a minute to wake. The exe wakes it during its 10 second loading screen.
+- Free Render has no permanent disk, so accounts and games are wiped when the service restarts or redeploys. To keep them, add a Render Disk (paid), mount it at /data and set the environment variable DATA_DIR=/data.
+- To update the game, replace public/index.html in GitHub. Render redeploys and everyone gets it next time they open the game.
