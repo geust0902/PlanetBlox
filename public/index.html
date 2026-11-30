@@ -974,6 +974,7 @@ var MAX_STUDIO=250;
 function useTool(e){
   if(tool==='sword'){doSwing();return;}
   if(tool!=='brick'&&tool!=='hammer'&&tool!=='paint')return;
+  if(G.nobuild){sys('Only the creator can build in this game.');return;}
   var h=pick(e);if(!h)return;
   var b=h.object.userData.b;
   if(tool==='brick'){
@@ -993,7 +994,12 @@ function useTool(e){
     if(G.studio)studio.dirty=true;b.color=color;b.mesh.material=matArray(color);netEmit('bp',{i:b.bid,c:Math.max(0,COLORS.indexOf(color))});sfx.paint();saveSoon();
   }
 }
+function applyBuildPerm(){
+  document.querySelectorAll('.slot').forEach(function(s){var t=s.getAttribute('data-tool');if(t==='brick'||t==='hammer'||t==='paint')s.style.display=G.nobuild?'none':'';});
+  if(G.nobuild&&(tool==='brick'||tool==='hammer'||tool==='paint'))setTool(tool);
+}
 function setTool(t){
+  if(G.nobuild&&(t==='brick'||t==='hammer'||t==='paint'))t=null;
   tool=tool===t?null:t;
   me.item=(tool==='sword'||tool==='coil')?tool:null;
   document.querySelectorAll('.slot').forEach(function(s){s.classList.toggle('on',s.getAttribute('data-tool')===tool);});
@@ -1792,6 +1798,7 @@ async function startGame(gid,srv){
   try{
     leaveRoom();G.studio=false;
     loadWorld(gid,meta.tpl,recs,false);G.name=meta.n;
+    G.nobuild=!meta.builtin&&meta.o!==uid;applyBuildPerm();
     loadBuild();
     if(srv){var room=await R.join('pb-'+gid+'-'+srv);enterRoom(room,gid,srv);}
     enterWorld(srv?'Joined '+meta.n+' on '+srvLabel(srv)+'. Say hi to the other players.':'Playing '+meta.n+' solo.');
@@ -1805,6 +1812,7 @@ function openStudio(draft){
     try{
       leaveRoom();studio.draft=draft;studio.dirty=false;
       G.studio=true;loadWorld(draft.id,draft.tpl,draft.recs||[],true);G.name=draft.n;
+      G.nobuild=false;applyBuildPerm();
       $('stName').textContent=draft.n;$('stVis').textContent=draft.pub?'Public':'Private';
       btype=0;
       enterWorld('Studio: '+draft.n+'. Build your game, then press Save game.');
