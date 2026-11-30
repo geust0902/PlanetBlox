@@ -11,8 +11,16 @@ try { fs.mkdirSync(DATA_DIR, { recursive: true }); } catch (e) {}
 let store = { docs: {}, users: {}, tokens: {}, wallets: {} };
 const DBURL = process.env.DATABASE_URL || '';
 let SQL_URL = process.env.PB_SQL_URL || '';
-if (DBURL && !SQL_URL) { try { SQL_URL = 'https://' + new URL(DBURL).hostname + '/sql'; } catch (e) { console.error('bad DATABASE_URL'); } }
+let pgPool = null;
+if (DBURL && !SQL_URL) {
+  try {
+    const host = new URL(DBURL).hostname;
+    if (/neon\.tech$/.test(host)) SQL_URL = 'https://' + host + '/sql';
+    else { const { Pool } = require('pg'); pgPool = new Pool({ connectionString: DBURL, ssl: host.includes('.') ? { rejectUnauthorized: false } : false, max: 3 }); SQL_URL = 'pg'; }
+  } catch (e) { console.error('Database setup failed:', e.message); }
+}
 async function sql(query, params) {
+  if (pgPool) return pgPool.query(query, params || []);
   const r = await fetch(SQL_URL, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Neon-Connection-String': DBURL }, body: JSON.stringify({ query, params: params || [] }) });
   if (!r.ok) throw new Error('sql ' + r.status + ' ' + (await r.text()).slice(0, 200));
   return r.json();
@@ -320,4 +328,4 @@ function handleDb(c, m) {
   saveSoon(); notifyDb(p); r(true, {});
 }
 
-loadStore().catch(e => console.error('load failed', e.message)).then(() => server.listen(PORT, () => console.log('PlanetBlox server on :' + PORT)));
+loadStore().catch(e => { console.error('load failed', e.message); if (SQL_URL) process.exit(1); }).then(() => server.listen(PORT, () => console.log('PlanetBlox server on :' + PORT)));
