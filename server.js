@@ -58,6 +58,11 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.
 const server = http.createServer((req, res) => {
   const u = req.url.split('?')[0];
   if (u === '/health') { res.writeHead(200); return res.end('ok'); }
+  if (u === '/stats') {
+    const out = { connections: clients.size, rooms: {} };
+    rooms.forEach((r, n) => { out.rooms[n] = [...r.values()].map(e => (nameOf(e.c.uid) || 'guest') + (e.presence.n ? '' : ' (no presence yet)')); });
+    res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify(out, null, 1));
+  }
   const f = path.join(__dirname, 'public', u === '/' ? 'index.html' : path.normalize(u).replace(/^(\.\.[\/\\])+/, ''));
   if (!f.startsWith(path.join(__dirname, 'public'))) { res.writeHead(403); return res.end(); }
   fs.readFile(f, (err, d) => {
@@ -76,6 +81,7 @@ server.on('upgrade', (req, socket) => {
   socket.setNoDelay(true);
   const c = { socket, buf: Buffer.alloc(0), peer: crypto.randomBytes(6).toString('hex'), uid: null, rooms: new Map(), subs: new Map(), msgs: 0, winStart: Date.now(), frag: null, alive: true };
   clients.add(c);
+  console.log('[conn] open', c.peer, 'clients=' + clients.size);
   socket.on('data', d => {
     c.buf = Buffer.concat([c.buf, d]);
     if (c.buf.length > 4e6) return socket.destroy();
@@ -132,17 +138,20 @@ function joinRoom(c, name) {
   if (c.rooms.size >= 4) return;
   let r = rooms.get(name); if (!r) rooms.set(name, r = new Map());
   const e = { c, presence: {} }; r.set(c.peer, e); c.rooms.set(name, e);
+  if (name !== '_lobby') console.log('[join]', name, 'peer=' + c.peer, 'user=' + (nameOf(c.uid) || 'guest'), 'now in room=' + r.size);
   broadcastPeers(name, [c.peer], []);
 }
 function leaveRoom(c, name) {
   const r = rooms.get(name); if (!r || !c.rooms.has(name)) return;
   r.delete(c.peer); c.rooms.delete(name);
+  if (name !== '_lobby') console.log('[leave]', name, 'peer=' + c.peer, 'left in room=' + r.size);
   if (!r.size) rooms.delete(name); else broadcastPeers(name, [], [c.peer]);
   // peers leaving: remote listeners also need the left peer's snapshot-less entry
 }
 function drop(c) {
   if (!clients.has(c)) return;
   clients.delete(c);
+  console.log('[conn] close', c.peer, 'clients=' + clients.size);
   [...c.rooms.keys()].forEach(n => leaveRoom(c, n));
 }
 
