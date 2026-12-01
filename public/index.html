@@ -453,7 +453,7 @@ label.f{display:flex;flex-direction:column;gap:4px;font-weight:700;font-size:12p
     buy:function(item){return req({t:'buy',item:item}).then(function(){return {ok:true};},function(e){return {ok:false,err:e&&e.code};});},
     login:function(name,pw){return req({t:'auth',op:'login',name:name,pw:pw}).then(done,function(){return {ok:false,err:'Cannot reach the server.'};});},
     register:function(name,pw,ge,tc){return req({t:'auth',op:'register',name:name,pw:pw,ge:ge,tc:tc}).then(done,function(){return {ok:false,err:'Cannot reach the server.'};});},
-    logout:function(){tx({t:'logout',token:token});token=null;uid=null;profile=null;try{localStorage.removeItem('pb-token');}catch(e){}}
+    logout:function(){window.PBAUTH.isMod=false;tx({t:'logout',token:token});token=null;uid=null;profile=null;try{localStorage.removeItem('pb-token');}catch(e){}}
   };
 })();
 
@@ -1538,7 +1538,7 @@ function renderPicker(gBox,sBox,state){
 var gS={g:'boy',tc:'#111111',guest:true},aS={g:'boy',tc:TORSOS[0]};
 function enterSite(ident){
   acct.mode=ident.mode;acct.uid=ident.uid||null;acct.name=ident.name;acct.gender=ident.gender;acct.tc=ident.tc;
-  var shown=((window.PBAUTH&&PBAUTH.isMod&&ident.mode==='user')?'[MOD] ':'')+ident.name;
+  var shown=((window.PBAUTH&&PBAUTH.isMod&&ident.mode==='user'&&PBAUTH.uid)?'[MOD] ':'')+ident.name;
   me.name=ident.name;me.tag.lastChild.textContent=shown;
   me.setLook(ident.look||(ident.mode==='guest'?guestLook(ident.gender):mkLook(ident.gender,ident.tc)));
   $('who').textContent=ident.name+(ident.mode==='guest'?' (guest)':'');
