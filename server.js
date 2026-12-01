@@ -8,7 +8,7 @@ try { fs.mkdirSync(DATA_DIR, { recursive: true }); } catch (e) {}
 /* ---------- persistent store ---------- */
 // Durable storage: set DATABASE_URL to a free Neon Postgres connection string and data survives restarts.
 // Without it, data is kept in a local file (lost when a free Render service restarts).
-let store = { docs: {}, users: {}, tokens: {}, wallets: {}, bans: {}, mods: [] };
+let store = { docs: {}, users: {}, tokens: {}, wallets: {}, bans: {}, mods: [], times: {}, reports: [], muted: {} };
 const DBURL = process.env.DATABASE_URL || '';
 let SQL_URL = process.env.PB_SQL_URL || '';
 let pgPool = null;
@@ -137,7 +137,8 @@ function broadcastPeers(name, joined, left) {
 function joinRoom(c, name) {
   if (c.rooms.size >= 4) return;
   let r = rooms.get(name); if (!r) rooms.set(name, r = new Map());
-  const e = { c, presence: {} }; r.set(c.peer, e); c.rooms.set(name, e);
+  const e = { c, presence: {}, at: Date.now() }; r.set(c.peer, e); c.rooms.set(name, e);
+  if (name !== '_lobby' && c.uid) progress(c, 'visit', 1);
   if (name !== '_lobby') console.log('[join]', name, 'peer=' + c.peer, 'user=' + (nameOf(c.uid) || 'guest'), 'now in room=' + r.size);
   broadcastPeers(name, [c.peer], []);
 }
@@ -194,23 +195,31 @@ function pushSub(c, sid, s) {
 /* ---------- coins and shop ---------- */
 const FREE = { tc: ['#0d69ac', '#c4281c', '#287f47', '#6b327c', '#da8541', '#c4287a'], lc: ['#4b974b', '#1b2a35', '#7c5c46', '#f2f3f3', '#0d69ac', '#6b327c'], hc: ['#2b1d12', '#5a3a22'], sk: ['#f5cd30', '#ffdbac', '#e9b98a'] };
 const PREMIUM = { tc: ['#f5cd30', '#f2f3f3', '#1b2a35', '#7c5c46', '#00a6a6', '#a3d9ff'], lc: ['#c4281c', '#da8541', '#a3a2a5', '#111111'], hc: ['#c9a227', '#c4281c', '#f2f3f3', '#111111', '#6b327c', '#0d69ac'], sk: ['#c68642', '#8d5524', '#7fc97f'] };
-const HAT_PRICE = { none: 0, cap: 50, beanie: 50, tophat: 150, wizard: 200, crown: 500 };
+const HAT_PRICE = { none: 0, cap: 50, beanie: 50, tophat: 150, wizard: 200, crown: 500, halo: 350, headphones: 120 };
 const GFX_PRICE = { none: 0, stripes: 40, star: 60, heart: 80 };
+const AC_PRICE = { none: 0, backpack: 80, cape: 120, wings: 300, pet: 250 };
 function priceOf(field, v) {
   if (field === 'ht') return v in HAT_PRICE ? HAT_PRICE[v] : null;
   if (field === 'gf') return v in GFX_PRICE ? GFX_PRICE[v] : null;
+  if (field === 'ac') return v in AC_PRICE ? AC_PRICE[v] : null;
   if (!FREE[field]) return null;
   v = String(v).toLowerCase();
   if (FREE[field].includes(v)) return 0;
   if (PREMIUM[field].includes(v)) return 20;
   return null;
 }
-function wallet(uid) { return store.wallets[uid] || (store.wallets[uid] = { coins: 0, owned: [] }); }
-function sendWallet(c) { if (!c.uid) return send(c, { t: 'wallet', coins: 0, owned: [], guest: true }); const w = wallet(c.uid); send(c, { t: 'wallet', coins: w.coins, owned: w.owned }); }
+const today = () => new Date().toISOString().slice(0, 10);
+const yesterday = () => new Date(Date.now() - 864e5).toISOString().slice(0, 10);
+const QUESTS = [{ id: 'q1', txt: 'Collect 10 coins', key: 'coin', need: 10, reward: 15 }, { id: 'q2', txt: 'Finish an obby', key: 'win', need: 1, reward: 30 }, { id: 'q3', txt: 'Join an online game', key: 'visit', need: 1, reward: 10 }];
+function wallet(uid) { const w = store.wallets[uid] || (store.wallets[uid] = { coins: 0, owned: [] }); if (!w.q || w.q.day !== today()) w.q = { day: today(), p: {}, done: [] }; if (!w.daily) w.daily = { last: '', streak: 0 }; return w; }
+function dailyInfo(w) { const can = w.daily.last !== today(); const nextStreak = can ? (w.daily.last === yesterday() ? w.daily.streak + 1 : 1) : w.daily.streak; return { can, streak: w.daily.streak, reward: Math.min(100, 20 + 10 * (nextStreak - 1)) }; }
+function walletMsg(uid) { const w = wallet(uid); return { t: 'wallet', coins: w.coins, owned: w.owned, daily: dailyInfo(w), quests: QUESTS.map(q => ({ id: q.id, txt: q.txt, need: q.need, have: Math.min(q.need, w.q.p[q.key] || 0), reward: q.reward, claimed: w.q.done.includes(q.id) })) }; }
+function sendWallet(c) { if (!c.uid) return send(c, { t: 'wallet', coins: 0, owned: [], guest: true }); send(c, walletMsg(c.uid)); }
+function progress(c, key, n) { if (!c.uid) return; const w = wallet(c.uid); w.q.p[key] = (w.q.p[key] || 0) + (n || 1); saveSoon(); sendWallet(c); }
 function pushWallet(uid) { clients.forEach(c => { if (c.uid === uid) sendWallet(c); }); }
 function lookAllowed(uid, d) {
   const w = wallet(uid);
-  for (const f of ['tc', 'lc', 'hc', 'sk', 'ht', 'gf']) {
+  for (const f of ['tc', 'lc', 'hc', 'sk', 'ht', 'gf', 'ac']) {
     if (d[f] === undefined) continue;
     const p = priceOf(f, d[f]); if (p === null) return false;
     if (p > 0 && !w.owned.includes(f + ':' + String(d[f]).toLowerCase())) return false;
@@ -224,7 +233,7 @@ function earn(c, k) {
   if (k === 'coin') { if (c.bucket >= 1) { c.bucket -= 1; n = 1; } }
   else if (k === 'win') { if (now - (c.lastWin || 0) > 20000) { c.lastWin = now; n = 25; } }
   if (!n) return;
-  const w = wallet(c.uid); w.coins += n; saveSoon(); pushWallet(c.uid);
+  const w = wallet(c.uid); w.coins += n; w.q.p[k] = (w.q.p[k] || 0) + 1; saveSoon(); pushWallet(c.uid);
 }
 function buy(c, m) {
   const r = (ok, err) => send(c, { t: 'dbr', id: m.id, ok, err });
@@ -238,6 +247,73 @@ function buy(c, m) {
   w.coins -= p; w.owned.push(k); saveSoon(); pushWallet(c.uid); r(true);
 }
 
+function reply(c, m, ok, err, data) { send(c, { t: 'dbr', id: m.id, ok, err, data }); }
+function claimDaily(c, m) {
+  if (!c.uid) return reply(c, m, false, 'not_signed_in');
+  const w = wallet(c.uid), d = dailyInfo(w);
+  if (!d.can) return reply(c, m, false, 'already_claimed');
+  w.daily.streak = w.daily.last === yesterday() ? w.daily.streak + 1 : 1; w.daily.last = today(); w.coins += d.reward;
+  saveSoon(); pushWallet(c.uid); reply(c, m, true, null, { reward: d.reward, streak: w.daily.streak });
+}
+function claimQuest(c, m) {
+  if (!c.uid) return reply(c, m, false, 'not_signed_in');
+  const w = wallet(c.uid), q = QUESTS.find(x => x.id === m.qid);
+  if (!q || w.q.done.includes(q.id) || (w.q.p[q.key] || 0) < q.need) return reply(c, m, false, 'not_ready');
+  w.q.done.push(q.id); w.coins += q.reward; saveSoon(); pushWallet(c.uid); reply(c, m, true, null, { reward: q.reward });
+}
+function finish(c, m) {
+  if (!c.uid) return reply(c, m, false, 'not_signed_in');
+  const game = String(m.game || ''), ms = m.ms | 0;
+  if (!/^[a-z0-9]{1,16}$/.test(game) || ms < 3000 || ms > 3600000) return reply(c, m, false, 'invalid_argument');
+  let ok = false; c.rooms.forEach((e, n) => { if (n.startsWith('pb-' + game + '-') && Date.now() - e.at + 3000 >= ms) ok = true; });
+  if (!ok) return reply(c, m, false, 'not_in_game');
+  const t = store.times[game] || (store.times[game] = {}), cur = t[c.uid];
+  if (!cur || ms < cur.ms) t[c.uid] = { ms, n: nameOf(c.uid) || 'Player' };
+  saveSoon(); reply(c, m, true, null, { best: t[c.uid].ms });
+}
+function timesOf(c, m) {
+  const game = String(m.game || ''); const t = store.times[game] || {};
+  reply(c, m, true, null, Object.values(t).sort((a, b) => a.ms - b.ms).slice(0, 10));
+}
+function areFriends(a, b) { const fa = store.docs['friends/' + a], fb = store.docs['friends/' + b]; return !!(fa && fb && (fa.ids || []).includes(b) && (fb.ids || []).includes(a)); }
+function gift(c, m) {
+  if (!c.uid) return reply(c, m, false, 'not_signed_in');
+  const u = store.users[String(m.to || '').toLowerCase()];
+  if (!u || u.uid === c.uid) return reply(c, m, false, 'not_found');
+  if (!areFriends(c.uid, u.uid)) return reply(c, m, false, 'not_friends');
+  const a = wallet(c.uid), b = wallet(u.uid);
+  if (m.item) {
+    const k = String(m.item);
+    if (!a.owned.includes(k)) return reply(c, m, false, 'not_owned');
+    if (b.owned.includes(k)) return reply(c, m, false, 'already_has');
+    a.owned.splice(a.owned.indexOf(k), 1); b.owned.push(k);
+    const p = store.docs['profiles/' + c.uid], f = k.split(':')[0];
+    if (p && String(p[f]).toLowerCase() === k.split(':')[1]) { const d = { tc: '#0d69ac', lc: '#4b974b', hc: '#2b1d12', sk: '#f5cd30', ht: 'none', gf: 'none', ac: 'none' }; p[f] = d[f]; notifyDb('profiles/' + c.uid); }
+  } else {
+    const n = m.coins | 0;
+    if (n < 1 || n > a.coins) return reply(c, m, false, 'not_enough_coins');
+    a.coins -= n; b.coins += n;
+  }
+  saveSoon(); pushWallet(c.uid); pushWallet(u.uid);
+  clients.forEach(o => { if (o.uid === u.uid) send(o, { t: 'note', text: (nameOf(c.uid) || 'A friend') + ' sent you ' + (m.item ? 'an item' : (m.coins | 0) + ' coins') + '!' }); });
+  reply(c, m, true);
+}
+const BAD = ['fuck', 'shit', 'bitch', 'asshole', 'dick', 'pussy', 'cunt', 'nigg', 'fag', 'slut', 'whore', 'porn', 'rape'];
+function filterText(t) {
+  t = String(t).slice(0, 140);
+  const flat = t.toLowerCase().replace(/[^a-z]/g, '');
+  if (BAD.some(w => flat.includes(w))) return t.replace(/[A-Za-z0-9@$!]+/g, w => { const f = w.toLowerCase().replace(/[^a-z]/g, ''); return BAD.some(b => f.includes(b)) ? '#'.repeat(w.length) : w; }) .replace(/^$/, '####');
+  return t;
+}
+function report(c, m) {
+  if (!c.uid) return reply(c, m, false, 'not_signed_in');
+  if (Date.now() - (c.lastReport || 0) < 10000) return reply(c, m, false, 'slow_down');
+  c.lastReport = Date.now();
+  store.reports.push({ by: nameOf(c.uid), target: String(m.target || '').slice(0, 20), why: String(m.why || '').slice(0, 120), ts: Date.now() });
+  if (store.reports.length > 200) store.reports.shift();
+  saveSoon(); reply(c, m, true);
+}
+
 /* ---------- moderators ---------- */
 // Moderators come from the MODS environment variable (comma separated usernames) plus the saved list.
 const envMods = () => String(process.env.MODS || '').toLowerCase().split(',').map(x => x.trim()).filter(Boolean);
@@ -248,6 +324,10 @@ function handleMod(c, m) {
   if (!c.uid || !isMod(c.uid)) return r(false, 'not_mod');
   const target = String(m.target || '').toLowerCase().replace(/[^a-z0-9_]/g, '');
   const u = store.users[target];
+  if (m.cmd === 'list') {
+    return reply(c, m, true, null, { reports: store.reports.slice(-50).reverse(), bans: Object.keys(store.bans).map(id => nameOf(id)).filter(Boolean), muted: Object.keys(store.muted).filter(id => store.muted[id] > Date.now()).map(id => nameOf(id)).filter(Boolean) });
+  }
+  if (m.cmd === 'clearreports') { store.reports = []; saveSoon(); return r(true); }
   if (m.cmd === 'deletegame') {
     const id = String(m.target || '');
     for (const k of Object.keys(store.docs)) {
@@ -261,6 +341,8 @@ function handleMod(c, m) {
   if (!u) return r(false, 'not_found');
   if (isMod(u.uid)) return r(false, 'cannot_target_mod');
   if (m.cmd === 'unban') { delete store.bans[u.uid]; saveSoon(); return r(true); }
+  if (m.cmd === 'mute') { store.muted[u.uid] = Date.now() + 10 * 60 * 1000; saveSoon(); return r(true); }
+  if (m.cmd === 'unmute') { delete store.muted[u.uid]; saveSoon(); return r(true); }
   if (m.cmd !== 'kick' && m.cmd !== 'ban') return r(false, 'invalid_argument');
   if (m.cmd === 'ban') { store.bans[u.uid] = Date.now(); for (const t of Object.keys(store.tokens)) if (store.tokens[t].uid === u.uid) delete store.tokens[t]; saveSoon(); }
   clients.forEach(o => { if (o.uid === u.uid) { send(o, { t: 'kicked', ban: m.cmd === 'ban' }); if (m.cmd === 'ban') o.uid = null; [...o.rooms.keys()].filter(n => n !== '_lobby').forEach(n => leaveRoom(o, n)); } });
@@ -317,6 +399,12 @@ function onText(c, s) {
   switch (m.t) {
     case 'auth': return handleAuth(c, m);
     case 'mod': return handleMod(c, m);
+    case 'daily': return claimDaily(c, m);
+    case 'claimq': return claimQuest(c, m);
+    case 'finish': return finish(c, m);
+    case 'times': return timesOf(c, m);
+    case 'gift': return gift(c, m);
+    case 'report': return report(c, m);
     case 'earn': return earn(c, m.k);
     case 'buy': return buy(c, m);
     case 'logout': if (m.token) { delete store.tokens[m.token]; saveSoon(); } c.uid = null; sendWallet(c); c.subs.forEach((sub, sid) => pushSub(c, sid, sub)); return;
@@ -325,6 +413,12 @@ function onText(c, s) {
     case 'pres': {
       const e = c.rooms.get(m.room); if (!e || !m.p || typeof m.p !== 'object') return;
       if (JSON.stringify(m.p).length > 2000) return;
+      if (m.p.say) {
+        const sy = m.p.say, now2 = Date.now();
+        if (!sy || typeof sy.t !== 'string' || now2 - (c.lastSay || 0) < 700) { delete m.p.say; }
+        else if (c.uid && store.muted[c.uid] > now2) { delete m.p.say; send(c, { t: 'note', text: 'You are muted by a moderator.' }); }
+        else { c.lastSay = now2; m.p.say = { k: sy.k, t: filterText(sy.t) }; }
+      }
       Object.assign(e.presence, m.p);
       if (c.uid && isMod(c.uid)) e.presence.md = 1; else delete e.presence.md;
       if (m.room === '_lobby') return broadcastPeers(m.room, [], []);
