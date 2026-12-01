@@ -387,6 +387,7 @@ label.f{display:flex;flex-direction:column;gap:4px;font-weight:700;font-size:12p
       if(m.t==='peers'){var r=rooms[m.room];if(r)r.peersCbs.forEach(function(f){try{f({peers:m.peers,joined:m.joined,left:m.left});}catch(e){console.error(e);}});return;}
       if(m.t==='ev'){var r2=rooms[m.room];if(r2)(r2.evCbs[m.topic]||[]).forEach(function(f){try{f({peer:m.peer,isMe:false,data:m.data});}catch(e){console.error(e);}});return;}
       if(m.t==='kicked'){if(window.__pbKicked)window.__pbKicked(!!m.ban);return;}
+      if(m.t==='modact'){if(window.__pbModAct)window.__pbModAct(m);return;}
       if(m.t==='note'){if(window.__pbNote)window.__pbNote(String(m.text||''));return;}
       if(m.t==='wallet'){W.coins=m.coins|0;W.owned=Array.isArray(m.owned)?m.owned:[];W.daily=m.daily||null;W.quests=Array.isArray(m.quests)?m.quests:[];walCbs.forEach(function(f){try{f();}catch(x){}});return;}
       if(m.t==='snap'){var s=subs[m.sid];if(s)s.cbs.forEach(function(f){try{f(m);}catch(e){console.error(e);}});}
@@ -994,13 +995,24 @@ window.addEventListener('keydown',function(e){
       var v=chatIn.value.trim();chatIn.value='';chatIn.blur();
       if(v){
         var rc=v.match(/^\/report\s+(\S+)\s*(.*)$/i),ic=v.match(/^\/(ignore|unignore)\s+(\S+)/i);
-        if(v.toLowerCase()==='/help'){sys('Commands: /report name reason, /ignore name, /unignore name, /e dance, /e wave. Ctrl+Z undoes a brick.');return;}
+        if(v.toLowerCase()==='/help'){sys('Mods: /announce text, /kill /freeze /unfreeze /heal /bring /speed name [n], /givecoins name n, /giveitem name ht:crown, /allitems name, /kick /ban /mute name. Commands: /report name reason, /ignore name, /unignore name, /e dance, /e wave. Ctrl+Z undoes a brick.');return;}
         if(rc){
           if(!(window.PBAUTH&&PBAUTH.uid))sys('Log in with an account to report players.');
           else PBAUTH.call('report',{target:rc[1],why:rc[2]||'no reason given'}).then(function(r){sys(r.ok?'Report sent to the moderators. Thank you.':'Could not send the report ('+(r.err||'error')+').');});
           return;
         }
         if(ic){var nm=ic[2].toLowerCase();if(ic[1].toLowerCase()==='ignore')ignored[nm]=1;else delete ignored[nm];try{localStorage.setItem('pb-ignored',JSON.stringify(ignored));}catch(e){}sys((ic[1].toLowerCase()==='ignore'?'Ignoring ':'No longer ignoring ')+ic[2]+'.');return;}
+        var xc=v.match(/^\/(announce|givecoins|takecoins|setcoins|giveitem|takeitem|allitems|resetpw|rename|deleteaccount|addmod|removemod|kill|freeze|unfreeze|heal|speed|bring|maintenance|cleartimes)\s*(\S*)\s*(.*)$/i);
+        if(xc){
+          if(!(window.PBAUTH&&PBAUTH.isMod)){sys('Only moderators can do that.');return;}
+          var xcmd=xc[1].toLowerCase(),xt=xc[2],xa=xc[3];
+          if(xcmd==='announce'){xa=(xt+' '+xa).trim();xt='';}
+          if(xcmd==='maintenance'){xa=(xt==='on'||xt==='1');xt='';}
+          if(xcmd==='takecoins'){xcmd='givecoins';xa='-'+xa;}
+          if(xcmd==='bring'){PBAUTH.call('mod',{cmd:'bring',target:xt,x:me.pos.x,y:me.pos.y,z:me.pos.z}).then(function(r){sys(r.ok?'Brought '+xt+'.':'Failed ('+(r.err||'error')+').');});return;}
+          PBAUTH.call('mod',{cmd:xcmd,target:xt,arg:xa}).then(function(r){sys(r.ok?'Done: '+xcmd+' '+xt:'Failed: '+xcmd+' ('+(r.err||'error')+').');});
+          return;
+        }
         var mc=v.match(/^\/(kick|ban|unban|mute|unmute|deletegame)\s+(\S+)/i);
         if(mc){
           if(!(window.PBAUTH&&PBAUTH.isMod)){sys('Only moderators can do that.');}
@@ -1214,8 +1226,16 @@ function die(){
   explode(me);me.av.root.visible=false;sfx.die();setHealth(0);
   var f=$('flash');f.classList.add('on');requestAnimationFrame(function(){requestAnimationFrame(function(){f.classList.remove('on');});});
 }
+window.__pbModAct=function(m){
+  if(m.act==='kill')die();
+  else if(m.act==='freeze'){me.frozen=true;sys('A moderator froze you.');}
+  else if(m.act==='unfreeze'){me.frozen=false;sys('You can move again.');}
+  else if(m.act==='heal'){setHealth(100);}
+  else if(m.act==='speed'){me.spdMul=Math.max(0.2,Math.min(5,m.v||1));}
+  else if(m.act==='bring'){me.pos.set(m.x,m.y+1,m.z);me.vel.set(0,0,0);sys('A moderator teleported you.');}
+};
 function respawn(){
-  me.pos.set(spawn[0],spawn[1],spawn[2]);me.vel.set(0,0,0);me.kb.x=me.kb.z=0;me.dead=false;me.av.root.visible=true;setHealth(100);
+  me.frozen=false;me.pos.set(spawn[0],spawn[1],spawn[2]);me.vel.set(0,0,0);me.kb.x=me.kb.z=0;me.dead=false;me.av.root.visible=true;setHealth(100);
 }
 function inPad(me,k){return me.pos.x>k.min[0]&&me.pos.x<k.max[0]&&me.pos.z>k.min[2]&&me.pos.z<k.max[2]&&Math.abs(me.pos.y-k.max[1])<0.3;}
 function doSwing(){
@@ -1233,12 +1253,13 @@ function updatePlayer(dt){
   var fx=-Math.sin(yaw),fz=-Math.cos(yaw),rx=Math.cos(yaw),rz=-Math.sin(yaw);
   var f=(keys.KeyW||keys.ArrowUp?1:0)-(keys.KeyS||keys.ArrowDown?1:0);
   var r=(keys.KeyD||keys.ArrowRight?1:0)-(keys.KeyA||keys.ArrowLeft?1:0);
-  var dx=fx*f+rx*r,dz=fz*f+rz*r,len=Math.hypot(dx,dz),spd=me.item==='coil'?26:16;
+  var dx=fx*f+rx*r,dz=fz*f+rz*r,len=Math.hypot(dx,dz),spd=(me.item==='coil'?26:16)*(me.spdMul||1);
+  if(me.frozen){dx=0;dz=0;len=0;}
   if(len>0){dx/=len;dz/=len;me.emote=null;}
   me.vel.x=dx*spd+me.kb.x;me.vel.z=dz*spd+me.kb.z;
   var decay=Math.exp(-dt*5);me.kb.x*=decay;me.kb.z*=decay;
   if(len>0)me.faceT=Math.atan2(dx,dz);
-  if(keys.Space&&me.grounded){me.vel.y=50;me.emote=null;sfx.jump();}
+  if(keys.Space&&me.grounded&&!me.frozen){me.vel.y=50;me.emote=null;sfx.jump();}
   moveBody(me,dt/2);moveBody(me,dt/2);
   me.speedNow=len>0?spd:0;
   if(me.swingT>0)me.swingT=Math.max(0,me.swingT-dt);
@@ -1981,25 +2002,60 @@ function renderShop(){
   box.appendChild(aw);
   box.appendChild(el('p','muted','Prices are in coins. Items you buy are yours forever and other players see them on your character.'));
 }
+var modQ='';
 async function renderMod(){
   var box=$('modBox');if(!box)return;
   if(!(window.PBAUTH&&PBAUTH.isMod)){box.textContent='Moderators only.';return;}
   var r=await PBAUTH.call('mod',{cmd:'list'});box.textContent='';
   if(!r.ok){box.appendChild(el('p','err','Could not load ('+(r.err||'error')+').'));return;}
-  async function act(cmd,t){var x=await PBAUTH.call('mod',{cmd:cmd,target:t});toast(x.ok?'Done: '+cmd+' '+t:'Failed ('+(x.err||'error')+')');renderMod();}
-  box.appendChild(el('h4',null,'Reports ('+r.data.reports.length+')'));
-  if(!r.data.reports.length)box.appendChild(el('p','muted','No reports.'));
-  r.data.reports.forEach(function(rp){
+  var D=r.data;
+  async function act(cmd,t,arg,keep){var x=await PBAUTH.call('mod',{cmd:cmd,target:t,arg:arg});toast(x.ok?'Done: '+cmd+' '+(t||''):'Failed ('+(x.err||'error')+')');if(keep)keep(x);else renderMod();return x;}
+  box.appendChild(el('p','muted','Accounts: '+D.accounts+' - Online now: '+D.online+' - Games running: '+D.rooms));
+  // announcement + maintenance
+  box.appendChild(el('h4',null,'Announcement'));
+  var an=el('input');an.placeholder='Message to show every player';an.maxLength=140;an.style.width='60%';
+  var ab=el('button','jbtn','Send to everyone');ab.onclick=function(){if(an.value.trim())act('announce','',an.value,function(){an.value='';});};
+  box.appendChild(an);box.appendChild(ab);
+  box.appendChild(el('h4',null,'Maintenance mode: '+(D.maintenance?'ON (only mods can log in)':'off')));
+  var mb=el('button','jbtn '+(D.maintenance?'':'bad'),D.maintenance?'Turn OFF':'Turn ON (kicks everyone who is not a mod)');mb.onclick=function(){act('maintenance','',!D.maintenance);};box.appendChild(mb);
+  // player search
+  box.appendChild(el('h4',null,'Players'));
+  var q=el('input');q.placeholder='Search username (blank = everyone)';q.value=modQ;
+  var go=el('button','jbtn','Search');var res=el('div');
+  async function search(){modQ=q.value;var u=await PBAUTH.call('mod',{cmd:'users',target:q.value});res.textContent='';if(!u.ok){res.appendChild(el('p','err','Failed ('+(u.err||'error')+')'));return;}if(!u.data.length)res.appendChild(el('p','muted','No players found.'));u.data.forEach(function(p){playerRow(res,p);});}
+  function playerRow(parent,p){
+    var row=el('div','srow');
+    var tags=(p.owner?' [OWNER]':p.mod?' [MOD]':'')+(p.online?' - online':'')+(p.banned?' - BANNED':'')+(p.muted?' - muted':'');
+    row.appendChild(el('span','sn',p.n+tags));row.appendChild(el('span','sc',p.coins+' coins, '+p.items+' items'));
+    var det=el('div');det.style.cssText='display:none;padding:6px 0';
+    var tb=el('button','jbtn alt','Manage');tb.onclick=function(){det.style.display=det.style.display==='none'?'block':'none';};row.appendChild(tb);
+    parent.appendChild(row);parent.appendChild(det);
+    if(p.owner){det.appendChild(el('p','muted','Owners are protected and cannot be changed by other mods.'));return;}
+    function btn(label,cmd,cls,needArg,ph){
+      var inp=null;if(needArg){inp=el('input');inp.placeholder=ph||'';inp.style.width='130px';det.appendChild(inp);}
+      var b=el('button','jbtn '+(cls||'alt'),label);b.onclick=async function(){var a=inp?inp.value:undefined;if(needArg&&!a){toast('Type a value first.');return;}await act(cmd,p.n,a,function(){search();});};det.appendChild(b);det.appendChild(document.createElement('br'));
+    }
+    btn('Kick','kick');btn('Mute 10 min','mute');btn('Unmute','unmute');btn('Ban','ban','bad');btn('Unban','unban');
+    btn('Give coins (negative = take)','givecoins','',true,'e.g. 500');btn('Set coins','setcoins','',true,'e.g. 1000');
+    btn('Give item','giveitem','',true,'e.g. ht:crown');btn('Take item','takeitem','',true,'e.g. ht:crown');btn('Give ALL items','allitems');
+    btn('Reset password','resetpw','',true,'new password');btn('Rename','rename','',true,'new username');
+    btn('Kill','kill');btn('Freeze','freeze');btn('Unfreeze','unfreeze');btn('Heal','heal');btn('Set speed','speed','',true,'1 = normal, 3 = fast');
+    btn(p.mod?'Remove mod':'Make mod',p.mod?'removemod':'addmod');
+    btn('DELETE ACCOUNT','deleteaccount','bad');
+  }
+  q.onkeydown=function(e){if(e.key==='Enter')search();};go.onclick=search;
+  box.appendChild(q);box.appendChild(go);box.appendChild(res);search();
+  // reports
+  box.appendChild(el('h4',null,'Reports ('+D.reports.length+')'));
+  if(!D.reports.length)box.appendChild(el('p','muted','No reports.'));
+  D.reports.forEach(function(rp){
     var row=el('div','srow');row.appendChild(el('span','sn',rp.target+' - reported by '+rp.by));row.appendChild(el('span','sc',rp.why));
     ['kick','mute','ban'].forEach(function(c){var b=el('button',c==='ban'?'jbtn bad':'jbtn alt',c[0].toUpperCase()+c.slice(1));b.onclick=function(){act(c,rp.target);};row.appendChild(b);});
     box.appendChild(row);
   });
-  if(r.data.reports.length){var cl=el('button','jbtn alt','Clear all reports');cl.onclick=function(){act('clearreports','x');};box.appendChild(cl);}
-  box.appendChild(el('h4',null,'Banned ('+r.data.bans.length+')'));
-  r.data.bans.forEach(function(n){var row=el('div','srow');row.appendChild(el('span','sn',n));var b=el('button','jbtn','Unban');b.onclick=function(){act('unban',n);};row.appendChild(b);box.appendChild(row);});
-  box.appendChild(el('h4',null,'Muted ('+r.data.muted.length+')'));
-  r.data.muted.forEach(function(n){var row=el('div','srow');row.appendChild(el('span','sn',n));var b=el('button','jbtn','Unmute');b.onclick=function(){act('unmute',n);};row.appendChild(b);box.appendChild(row);});
-  box.appendChild(el('p','muted','You can also type /kick name, /mute name, /ban name in game chat.'));
+  if(D.reports.length){var cl=el('button','jbtn alt','Clear all reports');cl.onclick=function(){act('clearreports','x');};box.appendChild(cl);}
+  box.appendChild(el('h4',null,'Mods: '+D.mods.join(', ')));
+  box.appendChild(el('p','muted','Mods can also build in any game. In game chat: /help shows the mod commands.'));
 }
 function renderAll(){renderHome();renderGames();renderCreate();renderFriends();renderShop();var nm=$('navMod');if(nm)nm.hidden=!(window.PBAUTH&&PBAUTH.isMod&&acct.mode==='user');if(curPage==='mod')renderMod();}
 window.__pbNote=function(t){toast(t);};
@@ -2094,7 +2150,7 @@ async function startGame(gid,srv){
   try{
     leaveRoom();G.studio=false;
     loadWorld(gid,meta.tpl,recs,false);G.name=meta.n;
-    G.nobuild=!meta.builtin&&meta.o!==uid;applyBuildPerm();
+    G.nobuild=!meta.builtin&&meta.o!==uid&&!(window.PBAUTH&&PBAUTH.isMod);applyBuildPerm();
     loadBuild();
     if(srv){var room=await R.join('pb-'+gid+'-'+srv);enterRoom(room,gid,srv);}
     enterWorld(srv?'Joined '+meta.n+' on '+srvLabel(srv)+'. Say hi to the other players.':'Playing '+meta.n+' solo.');

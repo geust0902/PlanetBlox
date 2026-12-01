@@ -8,7 +8,7 @@ try { fs.mkdirSync(DATA_DIR, { recursive: true }); } catch (e) {}
 /* ---------- persistent store ---------- */
 // Durable storage: set DATABASE_URL to a free Neon Postgres connection string and data survives restarts.
 // Without it, data is kept in a local file (lost when a free Render service restarts).
-let store = { docs: {}, users: {}, tokens: {}, wallets: {}, bans: {}, mods: [], times: {}, reports: [], muted: {} };
+let store = { docs: {}, users: {}, tokens: {}, wallets: {}, bans: {}, mods: [], times: {}, reports: [], muted: {}, maint: false };
 const DBURL = process.env.DATABASE_URL || '';
 let SQL_URL = process.env.PB_SQL_URL || '';
 let pgPool = null;
@@ -319,16 +319,47 @@ function report(c, m) {
 const envMods = () => String(process.env.MODS || '').toLowerCase().split(',').map(x => x.trim()).filter(Boolean);
 function nameOf(uid) { const p = store.docs['profiles/' + uid]; return p && p.name; }
 function isMod(uid) { const n = (nameOf(uid) || '').toLowerCase(); return !!n && (envMods().includes(n) || (store.mods || []).includes(n)); }
+const isOwner = uid => { const n = (nameOf(uid) || '').toLowerCase(); return !!n && envMods().includes(n); };
+function kickUser(uid, ban) {
+  clients.forEach(o => { if (o.uid === uid) { send(o, { t: 'kicked', ban: !!ban }); if (ban) o.uid = null; [...o.rooms.keys()].filter(n => n !== '_lobby').forEach(n => leaveRoom(o, n)); } });
+}
+function deleteAccount(uid) {
+  const n = (nameOf(uid) || '').toLowerCase();
+  kickUser(uid, true);
+  delete store.users[n]; delete store.wallets[uid]; delete store.bans[uid]; delete store.muted[uid];
+  for (const t of Object.keys(store.tokens)) if (store.tokens[t].uid === uid) delete store.tokens[t];
+  for (const k of Object.keys(store.docs)) if (k === 'profiles/' + uid || k === 'friends/' + uid || k === 'games/' + uid || k.startsWith('games/' + uid + '/') || k.startsWith('data/users/' + uid + '/')) { delete store.docs[k]; notifyDb(k); }
+  for (const g of Object.keys(store.times)) delete store.times[g][uid];
+  store.mods = (store.mods || []).filter(x => x !== n);
+  saveSoon();
+}
 function handleMod(c, m) {
-  const r = (ok, err) => send(c, { t: 'dbr', id: m.id, ok, err });
+  const r = (ok, err, data) => send(c, { t: 'dbr', id: m.id, ok, err, data });
   if (!c.uid || !isMod(c.uid)) return r(false, 'not_mod');
-  const target = String(m.target || '').toLowerCase().replace(/[^a-z0-9_]/g, '');
-  const u = store.users[target];
-  if (m.cmd === 'list') {
-    return reply(c, m, true, null, { reports: store.reports.slice(-50).reverse(), bans: Object.keys(store.bans).map(id => nameOf(id)).filter(Boolean), muted: Object.keys(store.muted).filter(id => store.muted[id] > Date.now()).map(id => nameOf(id)).filter(Boolean) });
+  const cmd = String(m.cmd || ''), target = String(m.target || '').toLowerCase().replace(/[^a-z0-9_]/g, '');
+  const u = store.users[target], arg = m.arg;
+  // commands that need no target
+  if (cmd === 'list') {
+    const online = new Set(); clients.forEach(o => { if (o.uid) online.add(o.uid); });
+    return r(true, null, { reports: store.reports.slice(-50).reverse(), bans: Object.keys(store.bans).map(id => nameOf(id)).filter(Boolean), muted: Object.keys(store.muted).filter(id => store.muted[id] > Date.now()).map(id => nameOf(id)).filter(Boolean), mods: [...new Set([...envMods(), ...(store.mods || [])])], maintenance: !!store.maint, accounts: Object.keys(store.users).length, online: online.size, connections: clients.size, rooms: [...rooms.keys()].filter(n => n !== '_lobby').length });
   }
-  if (m.cmd === 'clearreports') { store.reports = []; saveSoon(); return r(true); }
-  if (m.cmd === 'deletegame') {
+  if (cmd === 'users') {
+    const q = String(m.target || '').toLowerCase().replace(/[^a-z0-9_]/g, '');
+    const on = new Set(); clients.forEach(o => { if (o.uid) on.add(o.uid); });
+    const out = Object.keys(store.users).filter(n => !q || n.includes(q)).slice(0, 40).map(n => { const id = store.users[n].uid; const w = store.wallets[id]; return { n: nameOf(id) || n, coins: w ? w.coins : 0, items: w ? w.owned.length : 0, mod: isMod(id), owner: isOwner(id), banned: !!store.bans[id], muted: (store.muted[id] || 0) > Date.now(), online: on.has(id) }; });
+    return r(true, null, out);
+  }
+  if (cmd === 'clearreports') { store.reports = []; saveSoon(); return r(true); }
+  if (cmd === 'announce') {
+    const text = filterText(String(m.arg || m.target || '')).slice(0, 140); if (!text) return r(false, 'invalid_argument');
+    clients.forEach(o => send(o, { t: 'note', text: 'ANNOUNCEMENT: ' + text })); return r(true);
+  }
+  if (cmd === 'maintenance') {
+    store.maint = !!arg; saveSoon();
+    if (store.maint) clients.forEach(o => { if (o.uid && !isMod(o.uid)) { send(o, { t: 'note', text: 'The server is in maintenance mode. Please come back soon.' }); kickUser(o.uid, false); } });
+    return r(true, null, { maintenance: store.maint });
+  }
+  if (cmd === 'deletegame') {
     const id = String(m.target || '');
     for (const k of Object.keys(store.docs)) {
       if (/^games\/[^\/]+$/.test(k) && Array.isArray(store.docs[k].list) && store.docs[k].list.some(g => g && g.id === id)) {
@@ -338,15 +369,47 @@ function handleMod(c, m) {
     }
     return r(false, 'not_found');
   }
+  if (cmd === 'cleartimes') { const g = String(m.target || ''); if (store.times[g]) { delete store.times[g]; saveSoon(); return r(true); } return r(false, 'not_found'); }
+  // commands that act on a player
   if (!u) return r(false, 'not_found');
-  if (isMod(u.uid)) return r(false, 'cannot_target_mod');
-  if (m.cmd === 'unban') { delete store.bans[u.uid]; saveSoon(); return r(true); }
-  if (m.cmd === 'mute') { store.muted[u.uid] = Date.now() + 10 * 60 * 1000; saveSoon(); return r(true); }
-  if (m.cmd === 'unmute') { delete store.muted[u.uid]; saveSoon(); return r(true); }
-  if (m.cmd !== 'kick' && m.cmd !== 'ban') return r(false, 'invalid_argument');
-  if (m.cmd === 'ban') { store.bans[u.uid] = Date.now(); for (const t of Object.keys(store.tokens)) if (store.tokens[t].uid === u.uid) delete store.tokens[t]; saveSoon(); }
-  clients.forEach(o => { if (o.uid === u.uid) { send(o, { t: 'kicked', ban: m.cmd === 'ban' }); if (m.cmd === 'ban') o.uid = null; [...o.rooms.keys()].filter(n => n !== '_lobby').forEach(n => leaveRoom(o, n)); } });
-  r(true);
+  if (isOwner(u.uid) && u.uid !== c.uid) return r(false, 'protected_owner');
+  const w = wallet(u.uid);
+  switch (cmd) {
+    case 'unban': delete store.bans[u.uid]; saveSoon(); return r(true);
+    case 'mute': store.muted[u.uid] = Date.now() + 10 * 60 * 1000; saveSoon(); return r(true);
+    case 'unmute': delete store.muted[u.uid]; saveSoon(); return r(true);
+    case 'kick': kickUser(u.uid, false); return r(true);
+    case 'ban':
+      store.bans[u.uid] = Date.now(); for (const t of Object.keys(store.tokens)) if (store.tokens[t].uid === u.uid) delete store.tokens[t];
+      saveSoon(); kickUser(u.uid, true); return r(true);
+    case 'givecoins': { const n = parseInt(arg, 10); if (!Number.isFinite(n) || Math.abs(n) > 1e7) return r(false, 'invalid_argument'); w.coins = Math.max(0, w.coins + n); saveSoon(); pushWallet(u.uid); return r(true, null, { coins: w.coins }); }
+    case 'setcoins': { const n = parseInt(arg, 10); if (!Number.isFinite(n) || n < 0 || n > 1e9) return r(false, 'invalid_argument'); w.coins = n; saveSoon(); pushWallet(u.uid); return r(true, null, { coins: w.coins }); }
+    case 'giveitem': { const k = String(arg || '').toLowerCase(), i = k.indexOf(':'); if (i < 1 || priceOf(k.slice(0, i), k.slice(i + 1)) === null) return r(false, 'invalid_argument'); if (!w.owned.includes(k)) w.owned.push(k); saveSoon(); pushWallet(u.uid); return r(true); }
+    case 'takeitem': { const k = String(arg || '').toLowerCase(); w.owned = w.owned.filter(x => x !== k); saveSoon(); pushWallet(u.uid); return r(true); }
+    case 'allitems': { const add = []; for (const f of Object.keys(PREMIUM)) PREMIUM[f].forEach(v => add.push(f + ':' + v)); Object.keys(HAT_PRICE).forEach(v => add.push('ht:' + v)); Object.keys(GFX_PRICE).forEach(v => add.push('gf:' + v)); Object.keys(AC_PRICE).forEach(v => add.push('ac:' + v)); add.forEach(k => { if (!w.owned.includes(k)) w.owned.push(k); }); saveSoon(); pushWallet(u.uid); return r(true); }
+    case 'resetpw': {
+      const pw = String(arg || ''); if (pw.length < 4 || pw.length > 100) return r(false, 'invalid_argument');
+      const salt = crypto.randomBytes(16).toString('hex'); store.users[target] = { uid: u.uid, salt, h: hash(pw, salt) };
+      for (const t of Object.keys(store.tokens)) if (store.tokens[t].uid === u.uid) delete store.tokens[t];
+      saveSoon(); kickUser(u.uid, true); return r(true);
+    }
+    case 'rename': {
+      const nn = clean(arg); if (!/^[A-Za-z0-9_]{3,16}$/.test(nn)) return r(false, 'invalid_argument');
+      const lower = nn.toLowerCase(); if (store.users[lower] && lower !== target) return r(false, 'taken');
+      const rec = store.users[target]; delete store.users[target]; store.users[lower] = rec; store.mods = (store.mods || []).map(x => x === target ? lower : x);
+      const p = store.docs['profiles/' + u.uid]; if (p) { p.name = nn; p.lower = lower; notifyDb('profiles/' + u.uid); }
+      saveSoon(); kickUser(u.uid, false); return r(true);
+    }
+    case 'deleteaccount': if (u.uid === c.uid) return r(false, 'cannot_delete_self'); deleteAccount(u.uid); return r(true);
+    case 'addmod': { if (!store.mods.includes(target)) store.mods.push(target); saveSoon(); return r(true); }
+    case 'removemod': { if (envMods().includes(target)) return r(false, 'protected_owner'); store.mods = store.mods.filter(x => x !== target); saveSoon(); return r(true); }
+    case 'kill': case 'freeze': case 'unfreeze': case 'bring': case 'speed': case 'heal': {
+      let hit = 0;
+      clients.forEach(o => { if (o.uid === u.uid) { hit++; send(o, { t: 'modact', act: cmd, x: Number(m.x) || 0, y: Number(m.y) || 0, z: Number(m.z) || 0, v: Number(arg) || 1 }); } });
+      return hit ? r(true) : r(false, 'not_online');
+    }
+  }
+  return r(false, 'invalid_argument');
 }
 
 /* ---------- accounts ---------- */
@@ -357,6 +420,7 @@ const authFails = new Map();
 function authLimited(c) { const k = c.socket.remoteAddress, n = (authFails.get(k) || 0); return n > 12; }
 setInterval(() => authFails.clear(), 10 * 60 * 1000);
 function authReply(c, id, uid, token) {
+  if (store.maint && !isMod(uid)) return send(c, { t: 'auth', id, ok: false, err: 'The server is in maintenance mode. Please come back soon.' });
   if (store.bans[uid]) return send(c, { t: 'auth', id, ok: false, err: 'This account has been banned.' });
   const prof = store.docs['profiles/' + uid] || null;
   c.uid = uid;
@@ -431,7 +495,7 @@ function onText(c, s) {
       const gm = /^pb-(u[a-z0-9]+)-/.exec(m.room);
       if (gm && (m.topic === 'bk' || m.topic === 'bd' || m.topic === 'bp')) {
         const mine = c.uid && store.docs['games/' + c.uid];
-        if (!mine || !Array.isArray(mine.list) || !mine.list.some(g => g && g.id === gm[1])) return; // only the creator can build in their game
+        if (c.uid && isMod(c.uid)) { /* moderators can build anywhere */ } else if (!mine || !Array.isArray(mine.list) || !mine.list.some(g => g && g.id === gm[1])) return; // only the creator can build in their game
       }
       r.forEach((e, peer) => { if (peer !== c.peer) send(e.c, { t: 'ev', room: m.room, topic: m.topic, peer: c.peer, data: m.data }); });
       return;
