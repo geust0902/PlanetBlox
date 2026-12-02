@@ -884,7 +884,8 @@ function initAudio(){
   try{
     ac=new (window.AudioContext||window.webkitAudioContext)();
     master=ac.createGain();master.connect(ac.destination);
-    musicG=ac.createGain();musicG.connect(master);sfxG=ac.createGain();sfxG.gain.value=0.6;sfxG.connect(master);
+    musicG=ac.createGain();musicG.connect(master);
+    var dly=ac.createDelay(1);dly.delayTime.value=0.3;var fb=ac.createGain();fb.gain.value=0.28;var wet=ac.createGain();wet.gain.value=0.22;musicG.connect(dly);dly.connect(fb);fb.connect(dly);dly.connect(wet);wet.connect(master);sfxG=ac.createGain();sfxG.gain.value=0.6;sfxG.connect(master);
     setVol($('vol').value/100);
     noiseBuf=ac.createBuffer(1,ac.sampleRate*0.3,ac.sampleRate);
     var d=noiseBuf.getChannelData(0);for(var i=0;i<d.length;i++)d[i]=Math.random()*2-1;
@@ -915,30 +916,54 @@ var sfx={
   win:function(){if(!ac)return;var t=ac.currentTime;[72,76,79,84,79,84,88,91].forEach(function(n,i){tone(hz(n),t+i*0.09,0.2,'square',0.16,sfxG);});},
   chat:function(){if(ac)tone(880,ac.currentTime,0.06,'sine',0.15,sfxG);}
 };
-/* Original chiptune loops. Each is 32 eighth-note steps (4 bars). 0 is a rest. */
+/* Original songs. Each is 64 eighth-note steps (8 bars): a chord per bar, a melody, bass, arpeggio, pad and drums. */
+var CH={maj:[0,4,7],min:[0,3,7],maj7:[0,4,7,11],m7:[0,3,7,10],dom:[0,4,7,10]};
+function bars(){var o=[];for(var i=0;i<arguments.length;i++)o=o.concat(arguments[i]);return o;}
 var TRACKS=[
- {name:'Sunny Baseplate',bpm:120,lead:'square',drums:true,
-  l:[72,76,79,76,72,76,79,84, 83,79,76,79,83,79,76,0, 77,81,84,81,79,83,86,83, 84,79,76,72,79,0,72,0],
-  b:[48,0,55,0,48,0,55,0, 43,0,50,0,43,0,50,0, 41,0,48,0,43,0,50,0, 48,0,55,0,48,0,0,0]},
- {name:'Obby Rush',bpm:156,lead:'square',drums:true,
-  l:[81,0,76,81,84,0,81,76, 79,0,74,79,83,0,79,74, 77,0,72,77,81,0,77,72, 76,79,83,79,76,0,0,0],
-  b:[45,45,45,45,45,45,45,45, 43,43,43,43,43,43,43,43, 41,41,41,41,41,41,41,41, 40,40,40,40,40,40,0,0]},
- {name:'Chill Studs',bpm:84,lead:'triangle',drums:false,
-  l:[72,0,0,74,76,0,0,0, 79,0,76,0,74,0,72,0, 69,0,0,72,74,0,0,0, 76,0,74,0,72,0,0,0],
-  b:[48,0,0,0,55,0,0,0, 43,0,0,0,50,0,0,0, 45,0,0,0,52,0,0,0, 48,0,0,0,55,0,0,0]}
+ {name:'Sunny Baseplate',bpm:120,lead:'square',lv:0.07,drums:'pop',arp:'sine',
+  ch:[[48,'maj'],[55,'maj'],[57,'min'],[53,'maj'],[48,'maj'],[55,'maj'],[53,'maj'],[55,'maj']],
+  l:bars([76,79,84,79,76,79,72,0],[74,79,83,79,74,79,71,0],[72,76,81,76,72,76,69,0],[72,77,81,77,72,77,69,0],[76,79,84,88,86,84,79,0],[74,79,83,86,83,79,74,0],[77,81,84,81,77,84,81,0],[79,83,86,83,79,0,83,0])},
+ {name:'Obby Rush',bpm:152,lead:'sawtooth',lv:0.05,drums:'rush',arp:'triangle',
+  ch:[[45,'min'],[41,'maj'],[48,'maj'],[43,'maj'],[45,'min'],[41,'maj'],[43,'maj'],[45,'min']],
+  l:bars([81,0,84,81,88,0,84,81],[77,0,81,77,84,0,81,77],[79,0,84,79,88,0,84,79],[79,0,83,79,86,0,83,79],[81,0,84,81,88,0,84,81],[77,0,81,77,84,0,81,77],[74,79,83,86,83,79,74,0],[81,0,0,0,69,0,0,0])},
+ {name:'Chill Studs',bpm:84,lead:'triangle',lv:0.16,drums:'lofi',arp:'sine',
+  ch:[[53,'maj7'],[52,'m7'],[50,'m7'],[48,'maj7'],[46,'maj7'],[57,'m7'],[55,'m7'],[48,'dom']],
+  l:bars([76,0,0,77,0,81,0,0],[79,0,76,0,0,74,0,0],[77,0,0,74,0,77,0,0],[72,0,76,0,79,0,0,0],[74,0,0,77,0,81,0,0],[72,0,76,0,0,81,0,0],[70,0,74,0,77,0,0,0],[76,0,72,0,70,0,0,0])},
+ {name:'Night Parade',bpm:100,lead:'triangle',lv:0.17,drums:'pop',arp:'triangle',
+  ch:[[50,'min'],[46,'maj'],[53,'maj'],[48,'maj'],[50,'min'],[46,'maj'],[55,'min'],[57,'maj']],
+  l:bars([74,0,77,0,81,0,77,74],[74,0,77,0,82,0,77,74],[72,0,77,0,81,0,77,72],[72,0,76,0,79,0,76,72],[74,77,81,86,84,81,77,74],[82,0,81,0,77,0,74,0],[79,0,82,0,86,0,82,79],[81,0,85,0,88,0,85,0])},
+ {name:'Happy Market',bpm:132,lead:'square',lv:0.06,drums:'pop',arp:'sine',
+  ch:[[43,'maj'],[50,'maj'],[52,'min'],[48,'maj'],[43,'maj'],[50,'maj'],[48,'maj'],[50,'maj']],
+  l:bars([79,83,86,83,79,83,86,0],[78,81,86,81,78,81,86,0],[76,79,83,79,76,79,71,0],[79,84,88,84,79,84,88,0],[86,0,83,86,91,0,86,83],[85,0,81,85,88,0,85,81],[84,0,79,84,88,0,84,79],[86,0,85,0,81,0,78,0])}
 ];
 var trackI=0,playing=false,stepI=0,nextT=0,musicTimer=null;
 function schedule(){
   if(!ac||!playing)return;
   var tr=TRACKS[trackI],stepDur=60/tr.bpm/2;
   while(nextT<ac.currentTime+0.25){
-    var s=stepI%32,ln=tr.l[s],bn=tr.b[s];
-    if(ln)tone(hz(ln),nextT,stepDur*0.9,tr.lead,tr.lead==='square'?0.09:0.18,musicG);
-    if(bn)tone(hz(bn),nextT,stepDur*1.6,'triangle',0.3,musicG);
-    if(tr.drums){
-      if(s%8===0||s%8===4)tone(110,nextT,0.12,'sine',0.5,musicG,45);
-      if(s%8===2||s%8===6)noise(nextT,0.1,0.22,1500,musicG);
-      if(s%2===1)noise(nextT,0.03,0.07,7000,musicG);
+    var s=stepI%64,bar=(s>>3)%8,bs=s%8,c=tr.ch[bar],notes=CH[c[1]],root=c[0],ln=tr.l[s];
+    // melody
+    if(ln)tone(hz(ln),nextT,stepDur*(tr.lead==='triangle'?2.4:1.4),tr.lead,tr.lv,musicG);
+    // pad: whole chord held for the bar
+    if(bs===0)notes.forEach(function(n){tone(hz(root+12+n),nextT,stepDur*7.6,'triangle',0.035,musicG);});
+    // bass
+    var bn=-1;
+    if(tr.drums==='rush'){bn=root;}
+    else if(bs===0||bs===3||bs===6)bn=bs===3?root+7:root;
+    if(bn>=0)tone(hz(bn),nextT,stepDur*(tr.drums==='rush'?0.9:1.7),'triangle',0.3,musicG);
+    // arpeggio
+    var ap=notes[[0,1,2,1,0,2,1,2][bs]%notes.length];
+    if(bs%2===1||tr.drums==='rush')tone(hz(root+24+ap),nextT,stepDur*1.1,tr.arp,0.05,musicG);
+    // drums
+    var d=tr.drums;
+    if(d==='pop'||d==='rush'){
+      if(d==='rush'?bs%2===0:(bs===0||bs===4))tone(110,nextT,0.12,'sine',0.5,musicG,45);
+      if(bs===2||bs===6)noise(nextT,0.1,0.2,1500,musicG);
+      noise(nextT,0.03,d==='rush'?0.08:0.06,7000,musicG);
+    }else if(d==='lofi'){
+      if(bs===0||bs===5)tone(100,nextT,0.16,'sine',0.45,musicG,42);
+      if(bs===4)noise(nextT,0.12,0.12,900,musicG);
+      if(bs%2===1)noise(nextT,0.03,0.04,8000,musicG);
     }
     nextT+=stepDur;stepI++;
   }
