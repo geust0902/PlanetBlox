@@ -320,7 +320,8 @@ function report(c, m) {
 // Moderators come from the MODS environment variable (comma separated usernames) plus the saved list.
 const envMods = () => String(process.env.MODS || '').toLowerCase().split(',').map(x => x.trim()).filter(Boolean);
 function nameOf(uid) { const p = store.docs['profiles/' + uid]; return p && p.name; }
-function isMod(uid) { const n = (nameOf(uid) || '').toLowerCase(); return !!n && (envMods().includes(n) || (store.mods || []).includes(n)); }
+const extraMods = () => String(process.env.EXTRA_MODS || '').toLowerCase().split(',').map(x => x.trim()).filter(Boolean);
+function isMod(uid) { const n = (nameOf(uid) || '').toLowerCase(); return !!n && (envMods().includes(n) || extraMods().includes(n) || (store.mods || []).includes(n)); }
 const isOwner = uid => { const n = (nameOf(uid) || '').toLowerCase(); return !!n && envMods().includes(n); };
 function kickUser(uid, ban) {
   clients.forEach(o => { if (o.uid === uid) { send(o, { t: 'kicked', ban: !!ban }); if (ban) o.uid = null; [...o.rooms.keys()].filter(n => n !== '_lobby').forEach(n => leaveRoom(o, n)); } });
