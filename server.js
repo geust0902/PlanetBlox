@@ -194,12 +194,14 @@ function pushSub(c, sid, s) {
 
 /* ---------- coins and shop ---------- */
 const FREE = { tc: ['#0d69ac', '#c4281c', '#287f47', '#6b327c', '#da8541', '#c4287a'], lc: ['#4b974b', '#1b2a35', '#7c5c46', '#f2f3f3', '#0d69ac', '#6b327c'], hc: ['#2b1d12', '#5a3a22'], sk: ['#f5cd30', '#ffdbac', '#e9b98a'] };
-const PREMIUM = { tc: ['#f5cd30', '#f2f3f3', '#1b2a35', '#7c5c46', '#00a6a6', '#a3d9ff'], lc: ['#c4281c', '#da8541', '#a3a2a5', '#111111'], hc: ['#c9a227', '#c4281c', '#f2f3f3', '#111111', '#6b327c', '#0d69ac'], sk: ['#c68642', '#8d5524', '#7fc97f'] };
-const HAT_PRICE = { none: 0, cap: 50, beanie: 50, tophat: 150, wizard: 200, crown: 500, halo: 350, headphones: 120 };
-const GFX_PRICE = { none: 0, stripes: 40, star: 60, heart: 80 };
-const AC_PRICE = { none: 0, backpack: 80, cape: 120, wings: 300, pet: 250 };
+const PREMIUM = { tc: ['#f5cd30', '#f2f3f3', '#1b2a35', '#7c5c46', '#00a6a6', '#a3d9ff', '#ff69b4', '#2ec4b6', '#8b0000', '#ff8c00'], lc: ['#c4281c', '#da8541', '#a3a2a5', '#111111', '#2ec4b6', '#ff69b4'], hc: ['#c9a227', '#c4281c', '#f2f3f3', '#111111', '#6b327c', '#0d69ac', '#ff69b4', '#2ec4b6', '#ff8c00', '#7a7a7a', '#e8d9a0', '#287f47'], sk: ['#c68642', '#8d5524', '#7fc97f'] };
+const HAT_PRICE = { none: 0, cap: 50, beanie: 50, tophat: 150, wizard: 200, crown: 500, halo: 350, headphones: 120, party: 60, santa: 90, chef: 100, cat: 110, cowboy: 120, bunny: 140, pirate: 180, viking: 220 };
+const HS_PRICE = { short: 0, buzz: 0, bald: 0, ponytail: 0, spiky: 30, long: 40, bun: 40, pigtails: 50, fringe: 50, mohawk: 60, curly: 60, afro: 80 };
+const GFX_PRICE = { none: 0, stripes: 40, star: 60, heart: 80, dots: 40, checker: 50, bolt: 60, smiley: 60, skull: 90, flames: 100, rainbow: 120 };
+const AC_PRICE = { none: 0, backpack: 80, cape: 120, wings: 300, pet: 250, bowtie: 40, scarf: 60, shades: 70, jetpack: 350 };
 function priceOf(field, v) {
   if (field === 'ht') return v in HAT_PRICE ? HAT_PRICE[v] : null;
+  if (field === 'hs') return v in HS_PRICE ? HS_PRICE[v] : null;
   if (field === 'gf') return v in GFX_PRICE ? GFX_PRICE[v] : null;
   if (field === 'ac') return v in AC_PRICE ? AC_PRICE[v] : null;
   if (!FREE[field]) return null;
@@ -219,7 +221,7 @@ function progress(c, key, n) { if (!c.uid) return; const w = wallet(c.uid); w.q.
 function pushWallet(uid) { clients.forEach(c => { if (c.uid === uid) sendWallet(c); }); }
 function lookAllowed(uid, d) {
   const w = wallet(uid);
-  for (const f of ['tc', 'lc', 'hc', 'sk', 'ht', 'gf', 'ac']) {
+  for (const f of ['tc', 'lc', 'hc', 'sk', 'ht', 'gf', 'ac', 'hs']) {
     if (d[f] === undefined) continue;
     const p = priceOf(f, d[f]); if (p === null) return false;
     if (p > 0 && !w.owned.includes(f + ':' + String(d[f]).toLowerCase())) return false;
@@ -386,7 +388,7 @@ function handleMod(c, m) {
     case 'setcoins': { const n = parseInt(arg, 10); if (!Number.isFinite(n) || n < 0 || n > 1e9) return r(false, 'invalid_argument'); w.coins = n; saveSoon(); pushWallet(u.uid); return r(true, null, { coins: w.coins }); }
     case 'giveitem': { const k = String(arg || '').toLowerCase(), i = k.indexOf(':'); if (i < 1 || priceOf(k.slice(0, i), k.slice(i + 1)) === null) return r(false, 'invalid_argument'); if (!w.owned.includes(k)) w.owned.push(k); saveSoon(); pushWallet(u.uid); return r(true); }
     case 'takeitem': { const k = String(arg || '').toLowerCase(); w.owned = w.owned.filter(x => x !== k); saveSoon(); pushWallet(u.uid); return r(true); }
-    case 'allitems': { const add = []; for (const f of Object.keys(PREMIUM)) PREMIUM[f].forEach(v => add.push(f + ':' + v)); Object.keys(HAT_PRICE).forEach(v => add.push('ht:' + v)); Object.keys(GFX_PRICE).forEach(v => add.push('gf:' + v)); Object.keys(AC_PRICE).forEach(v => add.push('ac:' + v)); add.forEach(k => { if (!w.owned.includes(k)) w.owned.push(k); }); saveSoon(); pushWallet(u.uid); return r(true); }
+    case 'allitems': { const add = []; for (const f of Object.keys(PREMIUM)) PREMIUM[f].forEach(v => add.push(f + ':' + v)); Object.keys(HAT_PRICE).forEach(v => add.push('ht:' + v)); Object.keys(GFX_PRICE).forEach(v => add.push('gf:' + v)); Object.keys(AC_PRICE).forEach(v => add.push('ac:' + v)); Object.keys(HS_PRICE).forEach(v => add.push('hs:' + v)); add.forEach(k => { if (!w.owned.includes(k)) w.owned.push(k); }); saveSoon(); pushWallet(u.uid); return r(true); }
     case 'resetpw': {
       const pw = String(arg || ''); if (pw.length < 4 || pw.length > 100) return r(false, 'invalid_argument');
       const salt = crypto.randomBytes(16).toString('hex'); store.users[target] = { uid: u.uid, salt, h: hash(pw, salt) };
