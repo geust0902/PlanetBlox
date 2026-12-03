@@ -5,6 +5,7 @@ const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 const DB_FILE = path.join(DATA_DIR, 'db.json');
 try { fs.mkdirSync(DATA_DIR, { recursive: true }); } catch (e) {}
 
+const backupTokens = new Map();
 /* ---------- persistent store ---------- */
 // Durable storage: set DATABASE_URL to a free Neon Postgres connection string and data survives restarts.
 // Without it, data is kept in a local file (lost when a free Render service restarts).
@@ -57,6 +58,13 @@ process.on('SIGTERM', async () => { try { await flush(); } catch (e) {} process.
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json' };
 const server = http.createServer((req, res) => {
   const u = req.url.split('?')[0];
+  if (u.startsWith('/backup')) {
+    const t = (new URL(req.url, 'http://x')).searchParams.get('t');
+    if (!t || !backupTokens.has(t) || backupTokens.get(t) < Date.now()) { res.writeHead(403); return res.end('expired'); }
+    backupTokens.delete(t);
+    res.writeHead(200, { 'content-type': 'application/json', 'content-disposition': 'attachment; filename="planetblox-backup-' + new Date().toISOString().slice(0, 10) + '.json"' });
+    return res.end(JSON.stringify(store));
+  }
   if (u === '/health') { res.writeHead(200); return res.end('ok'); }
   if (u === '/stats') {
     const out = { connections: clients.size, rooms: {} };
@@ -351,6 +359,11 @@ function handleMod(c, m) {
     const on = new Set(); clients.forEach(o => { if (o.uid) on.add(o.uid); });
     const out = Object.keys(store.users).filter(n => !q || n.includes(q)).slice(0, 40).map(n => { const id = store.users[n].uid; const w = store.wallets[id]; return { n: nameOf(id) || n, coins: w ? w.coins : 0, items: w ? w.owned.length : 0, mod: isMod(id), owner: isOwner(id), banned: !!store.bans[id], muted: (store.muted[id] || 0) > Date.now(), online: on.has(id) }; });
     return r(true, null, out);
+  }
+  if (cmd === 'backup') {
+    if (!isOwner(c.uid)) return r(false, 'owner_only');
+    const t = crypto.randomBytes(16).toString('hex'); backupTokens.set(t, Date.now() + 120000);
+    return r(true, null, { url: '/backup?t=' + t });
   }
   if (cmd === 'clearreports') { store.reports = []; saveSoon(); return r(true); }
   if (cmd === 'announce') {

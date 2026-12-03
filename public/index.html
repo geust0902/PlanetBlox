@@ -2172,6 +2172,7 @@ async function renderMod(){
   });
   if(D.reports.length){var cl=el('button','jbtn alt','Clear all reports');cl.onclick=function(){act('clearreports','x');};box.appendChild(cl);}
   box.appendChild(el('h4',null,'Mods: '+D.mods.join(', ')));
+  var bk=el('button','jbtn alt','Download full backup (owners only)');bk.onclick=async function(){var x=await PBAUTH.call('mod',{cmd:'backup'});if(!x.ok){toast('Owners only.');return;}var a=document.createElement('a');a.href=x.data.url;a.download='planetblox-backup.json';document.body.appendChild(a);a.click();a.remove();};box.appendChild(bk);
   box.appendChild(el('p','muted','Mods can also build in any game. In game chat: /help shows the mod commands.'));
 }
 function renderAll(){renderHome();renderGames();renderCreate();renderFriends();renderShop();var nm=$('navMod');if(nm)nm.hidden=!(window.PBAUTH&&PBAUTH.isMod&&acct.mode==='user');if(curPage==='mod')renderMod();}
