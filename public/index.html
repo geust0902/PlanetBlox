@@ -487,7 +487,7 @@ var THREE=window.THREE;
 var renderer;
 try{renderer=new THREE.WebGLRenderer({canvas:$('c'),antialias:true});}catch(e){$('acctBox').textContent='WebGL is not available in this browser.';return;}
 renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,2));
-renderer.shadowMap.enabled=true;
+renderer.shadowMap.enabled=true;renderer.shadowMap.autoUpdate=false;
 var scene=new THREE.Scene();
 scene.background=new THREE.Color(0x8fd0ff);
 scene.fog=new THREE.Fog(0x8fd0ff,160,420);
@@ -812,11 +812,11 @@ var TYPE_COLOR={2:'#287f47',3:'#f5cd30',4:'#8d8f96'};
 var G={id:null,spawn:[0,0.6,8],studio:false,name:''};
 function setDay(){
   scene.background=new THREE.Color(0x8fd0ff);scene.fog=new THREE.Fog(0x8fd0ff,160,420);
-  hemi.intensity=0.9;hemi.color.setHex(0xffffff);sun.intensity=0.8;sun.color.setHex(0xffffff);
+  hemi.intensity=0.9;hemi.color.setHex(0xffffff);sun.intensity=0.8;sun.color.setHex(0xffffff);camera.far=480;camera.updateProjectionMatrix();
 }
 function setNight(){
   scene.background=new THREE.Color(0x050b1e);scene.fog=new THREE.Fog(0x0a1535,260,900);
-  hemi.intensity=0.62;hemi.color.setHex(0xb8c8ff);sun.intensity=0.5;sun.color.setHex(0xcfdcff);
+  hemi.intensity=0.62;hemi.color.setHex(0xb8c8ff);sun.intensity=0.5;sun.color.setHex(0xcfdcff);camera.far=1000;camera.updateProjectionMatrix();
 }
 function clearWorld(){
   setDay();
@@ -2438,8 +2438,27 @@ $('playBtn').onclick=function(){startGame('plaza',(net.state==='on'&&R)?autoServ
 
 /* ---------- main loop ---------- */
 var last=performance.now(),menuAng=0,clock=0;
+/* automatic quality: if the game runs slowly on this computer, lower the quality step by step */
+var QL=0,qAcc=0,qN=0,qFrame=0;
+try{QL=parseInt(localStorage.getItem('pbq')||'0',10)||0;}catch(e){}
+function applyQuality(){
+  var pr=window.devicePixelRatio||1;
+  renderer.setPixelRatio(QL>=3?0.75:QL>=1?1:Math.min(pr,1.5));
+  sun.castShadow=QL<2;
+  if(QL>=1&&sun.shadow.mapSize.x>1024){sun.shadow.mapSize.set(1024,1024);if(sun.shadow.map){sun.shadow.map.dispose();sun.shadow.map=null;}}
+  resize();
+  try{localStorage.setItem('pbq',String(QL));}catch(e){}
+}
+function qualityTick(dtRaw){
+  if(!started)return;
+  qAcc+=dtRaw;qN++;
+  if(qAcc>=3){var fps=qN/qAcc;qAcc=0;qN=0;if(fps<38&&QL<3){QL++;applyQuality();}}
+}
+applyQuality();
 function frame(now){
-  var dt=Math.min(0.05,(now-last)/1000);last=now;clock+=dt;
+  var dtRaw=(now-last)/1000;
+  var dt=Math.min(0.05,dtRaw);last=now;clock+=dt;
+  if(dtRaw<0.5)qualityTick(dtRaw);
   if(started)updatePlayer(dt);
   netTick(dt);
   allEnts().forEach(function(e){animAvatar(e,dt);});
@@ -2455,6 +2474,7 @@ function frame(now){
   allEnts().forEach(function(e){updateTag(e,dt);});
   boardT+=dt;if(boardDirty&&boardT>0.3){renderBoard();boardT=0;}
   idleT+=dt;if(idleT>12&&!typing())logEl.classList.add('idle');
+  if((qFrame++&1)===0)renderer.shadowMap.needsUpdate=true;
   renderer.render(scene,camera);
   requestAnimationFrame(frame);
 }
