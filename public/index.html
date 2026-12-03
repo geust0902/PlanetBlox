@@ -492,7 +492,7 @@ var scene=new THREE.Scene();
 scene.background=new THREE.Color(0x8fd0ff);
 scene.fog=new THREE.Fog(0x8fd0ff,160,420);
 var camera=new THREE.PerspectiveCamera(70,1,0.5,1000);
-scene.add(new THREE.HemisphereLight(0xffffff,0x6a7a5a,0.9));
+var hemi=new THREE.HemisphereLight(0xffffff,0x6a7a5a,0.9);scene.add(hemi);
 var sun=new THREE.DirectionalLight(0xffffff,0.8);
 sun.position.set(60,120,40);sun.castShadow=true;sun.shadow.mapSize.set(2048,2048);
 var sc=sun.shadow.camera;sc.left=-80;sc.right=80;sc.top=80;sc.bottom=-80;sc.near=1;sc.far=320;
@@ -581,6 +581,91 @@ function scatterCoins(seed,n,rmin,rmax,y){
   for(var i=0;i<n;i++){var a=r()*6.283,d=rmin+r()*(rmax-rmin);addCoin(Math.cos(a)*d,y||2.2,Math.sin(a)*d);}
 }
 var WORLDS={
+
+  plaza:function(){
+    var i,j;setNight();
+    ground('#3f9b3a');
+    function wob(m){scene.add(m);worldObjs.push(m);return m;}
+    function glow(x,y,z,sx,sy,sz,color,op){return wob((function(){var m=new THREE.Mesh(new THREE.BoxGeometry(sx,sy,sz),new THREE.MeshBasicMaterial({color:color,transparent:true,opacity:op||0.85}));m.position.set(x,y,z);return m;})());}
+    function ball(x,y,z,r,color){var m=new THREE.Mesh(new THREE.SphereGeometry(r,14,12),new THREE.MeshLambertMaterial({color:color}));m.position.set(x,y,z);return wob(m);}
+    function board(w,h,x,y,z,ry,draw,cw,ch){
+      var c=document.createElement('canvas');c.width=cw;c.height=ch;draw(c.getContext('2d'),cw,ch);
+      var t=new THREE.CanvasTexture(c);var m=new THREE.Mesh(new THREE.PlaneGeometry(w,h),new THREE.MeshBasicMaterial({map:t}));
+      m.position.set(x,y,z);m.rotation.y=ry||0;return wob(m);
+    }
+    /* stars */
+    var sp=[];for(i=0;i<500;i++){var th=Math.random()*6.283,ph=Math.acos(Math.random()*0.92+0.04),R=850;sp.push(Math.cos(th)*Math.sin(ph)*R,Math.cos(ph)*R,Math.sin(th)*Math.sin(ph)*R);}
+    var sg=new THREE.BufferGeometry();sg.setAttribute('position',new THREE.Float32BufferAttribute(sp,3));
+    wob(new THREE.Points(sg,new THREE.PointsMaterial({color:0xffffff,size:2.4,sizeAttenuation:false,fog:false})));
+    /* blocky planet Earth */
+    var ec=document.createElement('canvas');ec.width=96;ec.height=48;var eg=ec.getContext('2d');
+    eg.fillStyle='#1c5fd0';eg.fillRect(0,0,96,48);
+    function land(pts,col){eg.fillStyle=col;eg.beginPath();pts.forEach(function(p,k){var x=(p[0]+180)/360*96,y=(90-p[1])/180*48;if(k)eg.lineTo(x,y);else eg.moveTo(x,y);});eg.closePath();eg.fill();}
+    var GR='#2f9b3f';
+    land([[-168,66],[-140,70],[-100,72],[-80,68],[-60,52],[-55,47],[-70,42],[-80,30],[-97,18],[-85,10],[-105,20],[-118,32],[-125,48],[-140,60]],GR);
+    land([[-80,10],[-60,10],[-35,-6],[-40,-22],[-55,-35],[-68,-55],[-75,-45],[-72,-20],[-81,-5]],GR);
+    land([[-55,60],[-20,70],[-30,82],[-60,80]],'#e8f4ff');
+    land([[-10,36],[-9,43],[0,50],[10,56],[30,70],[80,75],[140,72],[170,66],[160,55],[142,45],[122,30],[110,18],[100,5],[80,8],[70,22],[55,25],[45,12],[35,30],[28,40],[15,38]],GR);
+    land([[-17,15],[-10,35],[10,37],[32,31],[43,12],[51,11],[40,-15],[32,-30],[19,-35],[12,-18],[9,4],[-8,5]],'#3aa044');
+    land([[114,-22],[130,-12],[142,-11],[153,-27],[146,-39],[130,-32],[115,-34]],GR);
+    eg.fillStyle='#e8f4ff';eg.fillRect(0,43,96,5);
+    var et=new THREE.CanvasTexture(ec);et.magFilter=THREE.NearestFilter;et.minFilter=THREE.NearestFilter;
+    var earth=new THREE.Mesh(new THREE.SphereGeometry(80,36,24),new THREE.MeshBasicMaterial({map:et,fog:false}));
+    earth.position.set(150,170,-330);earth.rotation.y=-0.35;wob(earth);
+    [[100,205,-250,34,6,12],[205,150,-245,26,5,10],[215,215,-265,22,4,9]].forEach(function(c){var m=box(c[3],c[4],c[5],'#ffffff');m.position.set(c[0],c[1],c[2]);m.castShadow=false;wob(m);});
+    /* paths */
+    plat(0,0.3,28,10,56,'#a3a2a5');plat(-22,0.3,-14,48,8,'#a3a2a5');plat(30,0.3,-14,60,8,'#a3a2a5');
+    spawnPad(0,66);
+    /* courtyard walls (grey with a blue stripe) */
+    [[0,-120,240,4],[0,120,240,4],[-120,0,4,240],[120,0,4,240]].forEach(function(w){
+      addBrick(w[0],5,w[1],w[2],10,w[3],'#8d8f96',{fixed:true});
+      addBrick(w[0],11,w[1],w[2]+0.4,2.4,w[3]+0.4,'#0d69ac',{fixed:true});
+      addBrick(w[0],13,w[1],w[2],2,w[3],'#a3a2a5',{fixed:true});
+    });
+    /* big PLANETBLOX sign */
+    addBrick(-58,13,-84,5,26,5,'#a3a2a5',{fixed:true});addBrick(-12,13,-84,5,26,5,'#a3a2a5',{fixed:true});
+    addBrick(-35,34,-84,66,20,5,'#a3a2a5',{fixed:true});
+    board(60,15,-35,34,-81.3,0,function(g,w,h){
+      g.fillStyle='#b9bcc4';g.fillRect(0,0,w,h);
+      g.font='900 150px Fredoka, Arial Black, Arial, sans-serif';g.textAlign='center';g.textBaseline='middle';
+      g.lineJoin='round';g.lineWidth=16;g.strokeStyle='#0a3d9c';g.strokeText('PLANETBLOX',w/2,h/2+4);
+      var gr=g.createLinearGradient(0,0,0,h);gr.addColorStop(0,'#58a6ff');gr.addColorStop(1,'#0d49d8');g.fillStyle=gr;g.fillText('PLANETBLOX',w/2,h/2+4);
+    },1024,256);
+    /* glowing entrance hall */
+    var cx=-45,cz=-52,W=34,D=22,H=14;
+    addBrick(cx,0.5,cz,W+6,1,D+6,'#8d8f96',{fixed:true});
+    addBrick(cx-W/2+6,H/2+1,cz+D/2,12,H,2,'#8d8f96',{fixed:true});addBrick(cx+W/2-6,H/2+1,cz+D/2,12,H,2,'#8d8f96',{fixed:true});
+    addBrick(cx,H-1.5,cz+D/2,10,5,2,'#8d8f96',{fixed:true});
+    addBrick(cx-W/2,H/2+1,cz,2,H,D,'#8d8f96',{fixed:true});addBrick(cx+W/2,H/2+1,cz,2,H,D,'#8d8f96',{fixed:true});
+    addBrick(cx,H/2+1,cz-D/2,W,H,2,'#8d8f96',{fixed:true});addBrick(cx,H+1.5,cz,W+2,2,D+2,'#0d69ac',{fixed:true});
+    glow(cx-5.6,6.5,cz+D/2+1.2,1.6,11,1.2,'#46e0ff',0.9);glow(cx+5.6,6.5,cz+D/2+1.2,1.6,11,1.2,'#46e0ff',0.9);glow(cx,12.2,cz+D/2+1.2,13,1.6,1.2,'#46e0ff',0.9);
+    glow(cx,6.5,cz-D/2+2,W-4,10,0.4,'#5fb4ff',0.35);
+    for(i=0;i<4;i++)addBrick(cx-9+i*6,2,cz-4,4,2,2,'#7c5c46',{fixed:true});
+    for(i=0;i<4;i++)addCoin(cx-9+i*6,5,cz-4);
+    /* fountain */
+    addBrick(0,1,0,30,2,30,'#8d8f96',{fixed:true});addBrick(0,2.5,0,22,1,22,'#a3a2a5',{fixed:true});addBrick(0,3.5,0,14,1,14,'#8d8f96',{fixed:true});
+    addBrick(0,10,0,7,12,7,'#46a0ff',{fixed:true});glow(0,10,0,8,12.4,8,'#7fd0ff',0.45);
+    for(i=0;i<4;i++){var fa=i*Math.PI/2+0.78;glow(Math.cos(fa)*9.5,4.3,Math.sin(fa)*9.5,2.6,0.8,2.6,'#46a0ff',0.75);}
+    /* trees */
+    [[-80,30],[-75,-20],[72,35],[55,70],[-60,75],[95,-20],[-100,-30],[105,45]].forEach(function(t){addBrick(t[0],4,t[1],2.4,8,2.4,'#7c5c46',{fixed:true});ball(t[0],12.5,t[1],6.6,'#2f9b3f');});
+    /* welcome screen */
+    addBrick(45,9.5,-44,26,13,2.4,'#a3a2a5',{fixed:true});addBrick(45,1.5,-44,20,3,4,'#0d69ac',{fixed:true});
+    board(21,10,45,9.5,-42.7,0,function(g,w,h){
+      g.fillStyle='#07102e';g.fillRect(0,0,w,h);g.strokeStyle='#1d6bff';g.lineWidth=14;g.strokeRect(7,7,w-14,h-14);
+      g.fillStyle='#ffffff';g.font='700 62px "Courier New", monospace';g.textAlign='center';g.fillText('Welcome to',w/2,h/2-8);g.fillText('PlanetBlox!',w/2,h/2+62);
+    },512,256);
+    /* control tower with a spiral stair to the top */
+    var TX=100,TZ=-70;
+    addBrick(TX,14,TZ,6,28,6,'#a3a2a5',{fixed:true});
+    for(i=0;i<16;i++){var ta=i*0.5+0.6,ty=1.8+i*1.7;plat(TX+Math.cos(ta)*10,ty,TZ+Math.sin(ta)*10,4.4,4.4,i%2?'#0d69ac':'#a3a2a5');}
+    plat(TX,30,TZ,18,18,'#a3a2a5');plat(TX+10,28.2,TZ-3,4.4,4.4,'#0d69ac');
+    glow(TX,34,TZ,12,5,12,'#46c8ff',0.7);addBrick(TX,38,TZ,16,1.6,16,'#a3a2a5',{fixed:true});
+    addBrick(TX,42,TZ,0.8,7,0.8,'#8d8f96',{fixed:true});glow(TX,46,TZ,1.6,1.6,1.6,'#ff2a2a',1);
+    addCoin(TX,32.5,TZ+6);addCoin(TX,32.5,TZ-6);
+    scatterCoins(61,16,16,100,2.2);
+    makeSign('PLANETBLOX','Plaza - hang out and meet friends',0,100,Math.PI);
+    return {spawn:[0,0.6,70]};
+  },
   base:function(){
     ground('#3f9b3a');spawnPad(0,0);
     trees(11,26,40,200);scatterCoins(5,14,14,60);
@@ -700,6 +785,7 @@ function obbyLevel(level){
   return {spawn:START};
 }
 var BUILTIN=[
+  {id:'plaza',n:'PlanetBlox Plaza',d:'The PlanetBlox hub at night. A giant planet in the sky, a glowing hall, a fountain and a control tower to climb. Meet friends here.',sky:'#050b1e',gr:'#3f9b3a',br:['#0d69ac','#a3a2a5','#46a0ff','#287f47','#f5cd30']},
   {id:'base',n:'Classic Baseplate',d:'A big green baseplate with a spawn pad. Build anything you like and collect coins.',sky:'#7cc4ff',gr:'#3f9b3a',br:['#c4281c','#f5cd30','#7c5c46','#287f47','#0d69ac']},
   {id:'obby',n:'Obby Run',d:'Hop across stones, dodge red bricks and reach the gold pad.',sky:'#7cc4ff',gr:'#ff3b1f',br:['#f5cd30','#da8541','#287f47','#6b327c','#0d69ac']},
   {id:'tower',n:'Tower Climb',d:'A spiral of 60 platforms around a tall tower. How high can you get?',sky:'#9fd8ff',gr:'#3f9b3a',br:['#c4281c','#f5cd30','#287f47','#0d69ac','#6b327c']},
@@ -724,7 +810,16 @@ var TPL={
 /* user-game brick records: [x10,y10,z10,sx,sz,colorIndex,type] type 0 normal 1 kill 2 checkpoint 3 win 4 spawn */
 var TYPE_COLOR={2:'#287f47',3:'#f5cd30',4:'#8d8f96'};
 var G={id:null,spawn:[0,0.6,8],studio:false,name:''};
+function setDay(){
+  scene.background=new THREE.Color(0x8fd0ff);scene.fog=new THREE.Fog(0x8fd0ff,160,420);
+  hemi.intensity=0.9;hemi.color.setHex(0xffffff);sun.intensity=0.8;sun.color.setHex(0xffffff);
+}
+function setNight(){
+  scene.background=new THREE.Color(0x050b1e);scene.fog=new THREE.Fog(0x0a1535,260,900);
+  hemi.intensity=0.62;hemi.color.setHex(0xb8c8ff);sun.intensity=0.5;sun.color.setHex(0xcfdcff);
+}
 function clearWorld(){
+  setDay();
   while(bricks.length)removeBrick(bricks[0]);
   worldObjs.forEach(function(m){scene.remove(m);});worldObjs=[];
   coins.forEach(function(c){scene.remove(c.m);});coins=[];
@@ -2339,7 +2434,7 @@ $('vol').oninput=function(){setVol(this.value/100);};
 window.addEventListener('keydown',function(e){if(e.code==='Escape'&&!started&&!$('gm').hidden)closeGame();});
 
 /* ---------- home buttons ---------- */
-$('playBtn').onclick=function(){startGame('base',(net.state==='on'&&R)?autoServer('base'):null);};
+$('playBtn').onclick=function(){startGame('plaza',(net.state==='on'&&R)?autoServer('plaza'):null);};
 
 /* ---------- main loop ---------- */
 var last=performance.now(),menuAng=0,clock=0;
