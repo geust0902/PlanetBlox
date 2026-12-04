@@ -9,7 +9,7 @@ const backupTokens = new Map();
 /* ---------- persistent store ---------- */
 // Durable storage: set DATABASE_URL to a free Neon Postgres connection string and data survives restarts.
 // Without it, data is kept in a local file (lost when a free Render service restarts).
-let store = { docs: {}, users: {}, tokens: {}, wallets: {}, bans: {}, mods: [], times: {}, reports: [], muted: {}, maint: false };
+let store = { docs: {}, users: {}, tokens: {}, wallets: {}, bans: {}, mods: [], times: {}, reports: [], muted: {}, maint: false, gstats: {} };
 const DBURL = process.env.DATABASE_URL || '';
 let SQL_URL = process.env.PB_SQL_URL || '';
 let pgPool = null;
@@ -206,7 +206,7 @@ const PREMIUM = { tc: ['#f5cd30', '#f2f3f3', '#1b2a35', '#7c5c46', '#00a6a6', '#
 const HAT_PRICE = { none: 0, cap: 50, beanie: 50, tophat: 150, wizard: 200, crown: 500, halo: 350, headphones: 120, party: 60, santa: 90, chef: 100, cat: 110, cowboy: 120, bunny: 140, pirate: 180, viking: 220 };
 const HS_PRICE = { short: 0, buzz: 0, bald: 0, ponytail: 0, spiky: 30, long: 40, bun: 40, pigtails: 50, fringe: 50, mohawk: 60, curly: 60, afro: 80 };
 const GFX_PRICE = { none: 0, stripes: 40, star: 60, heart: 80, dots: 40, checker: 50, bolt: 60, smiley: 60, skull: 90, flames: 100, rainbow: 120 };
-const AC_PRICE = { none: 0, backpack: 80, cape: 120, wings: 300, pet: 250, bowtie: 40, scarf: 60, shades: 70, jetpack: 350 };
+const AC_PRICE = { none: 0, backpack: 80, cape: 120, wings: 300, pet: 250, kitty: 200, dragon: 450, bowtie: 40, scarf: 60, shades: 70, jetpack: 350 };
 function priceOf(field, v) {
   if (field === 'ht') return v in HAT_PRICE ? HAT_PRICE[v] : null;
   if (field === 'hs') return v in HS_PRICE ? HS_PRICE[v] : null;
@@ -223,7 +223,7 @@ const yesterday = () => new Date(Date.now() - 864e5).toISOString().slice(0, 10);
 const QUESTS = [{ id: 'q1', txt: 'Collect 10 coins', key: 'coin', need: 10, reward: 15 }, { id: 'q2', txt: 'Finish an obby', key: 'win', need: 1, reward: 30 }, { id: 'q3', txt: 'Join an online game', key: 'visit', need: 1, reward: 10 }];
 function wallet(uid) { const w = store.wallets[uid] || (store.wallets[uid] = { coins: 0, owned: [] }); if (!w.q || w.q.day !== today()) w.q = { day: today(), p: {}, done: [] }; if (!w.daily) w.daily = { last: '', streak: 0 }; return w; }
 function dailyInfo(w) { const can = w.daily.last !== today(); const nextStreak = can ? (w.daily.last === yesterday() ? w.daily.streak + 1 : 1) : w.daily.streak; return { can, streak: w.daily.streak, reward: Math.min(100, 20 + 10 * (nextStreak - 1)) }; }
-function walletMsg(uid) { const w = wallet(uid); return { t: 'wallet', coins: w.coins, owned: w.owned, daily: dailyInfo(w), quests: QUESTS.map(q => ({ id: q.id, txt: q.txt, need: q.need, have: Math.min(q.need, w.q.p[q.key] || 0), reward: q.reward, claimed: w.q.done.includes(q.id) })) }; }
+function walletMsg(uid) { const w = wallet(uid); return { t: 'wallet', coins: w.coins, owned: w.owned, badges: w.badges || [], ev: eventInfo(), daily: dailyInfo(w), quests: QUESTS.map(q => ({ id: q.id, txt: q.txt, need: q.need, have: Math.min(q.need, w.q.p[q.key] || 0), reward: q.reward, claimed: w.q.done.includes(q.id) })) }; }
 function sendWallet(c) { if (!c.uid) return send(c, { t: 'wallet', coins: 0, owned: [], guest: true }); send(c, walletMsg(c.uid)); }
 function progress(c, key, n) { if (!c.uid) return; const w = wallet(c.uid); w.q.p[key] = (w.q.p[key] || 0) + (n || 1); saveSoon(); sendWallet(c); }
 function pushWallet(uid) { clients.forEach(c => { if (c.uid === uid) sendWallet(c); }); }
@@ -236,6 +236,19 @@ function lookAllowed(uid, d) {
   }
   return true;
 }
+const BADGES = { first_win: 'First Win', win10: '10 Wins', coin100: '100 Coins Collected', coin1000: '1,000 Coins Collected', shopper: 'First Purchase', obby1: 'Beat Obby Run', obby2: 'Beat Obby Level 2', obby3: 'Beat Obby Level 3', trader: 'First Trade', liker: 'First Like', gifter: 'Generous Friend' };
+function award(uid, id) {
+  const w = wallet(uid); w.badges = w.badges || [];
+  if (w.badges.includes(id) || !BADGES[id]) return;
+  w.badges.push(id); saveSoon();
+  clients.forEach(o => { if (o.uid === uid) send(o, { t: 'note', text: 'Badge unlocked: ' + BADGES[id] }); });
+  pushWallet(uid);
+}
+const FEATURED = ['ht:crown', 'ac:wings', 'gf:flames', 'hs:afro', 'ac:jetpack', 'ht:viking', 'ht:halo', 'gf:rainbow', 'ht:wizard', 'ac:cape'];
+function eventInfo() {
+  const week = Math.floor(Date.now() / (7 * 864e5)), dow = new Date().getUTCDay();
+  return { feat: FEATURED[week % FEATURED.length], dbl: dow === 0 || dow === 6 };
+}
 function earn(c, k) {
   if (!c.uid) return;
   const now = Date.now(); c.bucket = Math.min(8, (c.bucket === undefined ? 8 : c.bucket) + (now - (c.bt || now)) / 1200); c.bt = now;
@@ -243,18 +256,24 @@ function earn(c, k) {
   if (k === 'coin') { if (c.bucket >= 1) { c.bucket -= 1; n = 1; } }
   else if (k === 'win') { if (now - (c.lastWin || 0) > 20000) { c.lastWin = now; n = 25; } }
   if (!n) return;
-  const w = wallet(c.uid); w.coins += n; w.q.p[k] = (w.q.p[k] || 0) + 1; saveSoon(); pushWallet(c.uid);
+  if (eventInfo().dbl) n *= 2;
+  const w = wallet(c.uid); w.coins += n; w.q.p[k] = (w.q.p[k] || 0) + 1;
+  w.st = w.st || { wins: 0, coins: 0 };
+  if (k === 'coin') { w.st.coins++; if (w.st.coins >= 100) award(c.uid, 'coin100'); if (w.st.coins >= 1000) award(c.uid, 'coin1000'); }
+  if (k === 'win') { w.st.wins++; award(c.uid, 'first_win'); if (w.st.wins >= 10) award(c.uid, 'win10'); }
+  saveSoon(); pushWallet(c.uid);
 }
 function buy(c, m) {
   const r = (ok, err) => send(c, { t: 'dbr', id: m.id, ok, err });
   if (!c.uid) return r(false, 'not_signed_in');
   const key = String(m.item || ''), i = key.indexOf(':'); if (i < 1) return r(false, 'invalid_argument');
-  const f = key.slice(0, i), v = key.slice(i + 1).toLowerCase(), p = priceOf(f, v);
+  const f = key.slice(0, i), v = key.slice(i + 1).toLowerCase(); let p = priceOf(f, v);
   if (p === null) return r(false, 'invalid_argument');
   const w = wallet(c.uid), k = f + ':' + v;
+  if (k === eventInfo().feat) p = Math.ceil(p / 2);
   if (p === 0 || w.owned.includes(k)) return r(true);
   if (w.coins < p) return r(false, 'not_enough_coins');
-  w.coins -= p; w.owned.push(k); saveSoon(); pushWallet(c.uid); r(true);
+  w.coins -= p; w.owned.push(k); saveSoon(); award(c.uid, 'shopper'); pushWallet(c.uid); r(true);
 }
 
 function reply(c, m, ok, err, data) { send(c, { t: 'dbr', id: m.id, ok, err, data }); }
@@ -279,6 +298,7 @@ function finish(c, m) {
   if (!ok) return reply(c, m, false, 'not_in_game');
   const t = store.times[game] || (store.times[game] = {}), cur = t[c.uid];
   if (!cur || ms < cur.ms) t[c.uid] = { ms, n: nameOf(c.uid) || 'Player' };
+  if (game === 'obby') award(c.uid, 'obby1'); if (game === 'obby2') award(c.uid, 'obby2'); if (game === 'obby3') award(c.uid, 'obby3');
   saveSoon(); reply(c, m, true, null, { best: t[c.uid].ms });
 }
 function timesOf(c, m) {
@@ -298,15 +318,73 @@ function gift(c, m) {
     if (b.owned.includes(k)) return reply(c, m, false, 'already_has');
     a.owned.splice(a.owned.indexOf(k), 1); b.owned.push(k);
     const p = store.docs['profiles/' + c.uid], f = k.split(':')[0];
-    if (p && String(p[f]).toLowerCase() === k.split(':')[1]) { const d = { tc: '#0d69ac', lc: '#4b974b', hc: '#2b1d12', sk: '#f5cd30', ht: 'none', gf: 'none', ac: 'none' }; p[f] = d[f]; notifyDb('profiles/' + c.uid); }
+    if (p && String(p[f]).toLowerCase() === k.split(':')[1]) { const d = { tc: '#0d69ac', lc: '#4b974b', hc: '#2b1d12', sk: '#f5cd30', ht: 'none', gf: 'none', ac: 'none', hs: 'short' }; p[f] = d[f]; notifyDb('profiles/' + c.uid); }
   } else {
     const n = m.coins | 0;
     if (n < 1 || n > a.coins) return reply(c, m, false, 'not_enough_coins');
     a.coins -= n; b.coins += n;
   }
-  saveSoon(); pushWallet(c.uid); pushWallet(u.uid);
+  saveSoon(); pushWallet(c.uid); pushWallet(u.uid); award(c.uid, 'gifter');
   clients.forEach(o => { if (o.uid === u.uid) send(o, { t: 'note', text: (nameOf(c.uid) || 'A friend') + ' sent you ' + (m.item ? 'an item' : (m.coins | 0) + ' coins') + '!' }); });
   reply(c, m, true);
+}
+
+/* ---------- trading (mutual friends only; both sides keep what they offered until the other accepts) ---------- */
+const trades = new Map(); let tradeSeq = 1;
+function tradeView(t, me) { return { tid: t.tid, from: nameOf(t.from), to: nameOf(t.to), gi: t.gi, gc: t.gc, wi: t.wi, wc: t.wc, mine: t.from === me }; }
+function validItem(k) { const i = String(k).indexOf(':'); return i > 0 && (priceOf(k.slice(0, i), k.slice(i + 1)) || 0) > 0; }
+function trade(c, m) {
+  if (!c.uid) return reply(c, m, false, 'not_signed_in');
+  const op = String(m.op || '');
+  for (const [id, t] of trades) if (Date.now() - t.ts > 864e5) trades.delete(id);
+  if (op === 'list') return reply(c, m, true, null, [...trades.values()].filter(t => t.from === c.uid || t.to === c.uid).map(t => tradeView(t, c.uid)));
+  if (op === 'offer') {
+    const target = String(m.to || '').toLowerCase().replace(/[^a-z0-9_]/g, ''), u = store.users[target];
+    if (!u || u.uid === c.uid) return reply(c, m, false, 'not_found');
+    if (!areFriends(c.uid, u.uid)) return reply(c, m, false, 'not_friends');
+    const gi = m.gi ? String(m.gi).toLowerCase() : '', wi = m.wi ? String(m.wi).toLowerCase() : '', gc = Math.max(0, m.gc | 0), wc = Math.max(0, m.wc | 0);
+    if ((!gi && !gc) || (!wi && !wc)) return reply(c, m, false, 'invalid_argument');
+    if ((gi && !validItem(gi)) || (wi && !validItem(wi)) || gc > 1e6 || wc > 1e6) return reply(c, m, false, 'invalid_argument');
+    const w = wallet(c.uid); if ((gi && !w.owned.includes(gi)) || gc > w.coins) return reply(c, m, false, 'you_do_not_have_that');
+    if ([...trades.values()].filter(t => t.from === c.uid).length >= 5) return reply(c, m, false, 'too_many_offers');
+    const t = { tid: tradeSeq++, from: c.uid, to: u.uid, gi, gc, wi, wc, ts: Date.now() }; trades.set(t.tid, t);
+    clients.forEach(o => { if (o.uid === u.uid) send(o, { t: 'note', text: (nameOf(c.uid) || 'A friend') + ' sent you a trade offer! Open Friends to see it.' }); });
+    return reply(c, m, true);
+  }
+  const t = trades.get(m.tid | 0); if (!t || (t.from !== c.uid && t.to !== c.uid)) return reply(c, m, false, 'not_found');
+  if (op === 'cancel') { trades.delete(t.tid); return reply(c, m, true); }
+  if (op === 'accept') {
+    if (t.to !== c.uid) return reply(c, m, false, 'not_yours');
+    const a = wallet(t.from), b = wallet(t.to);
+    if ((t.gi && !a.owned.includes(t.gi)) || t.gc > a.coins) { trades.delete(t.tid); return reply(c, m, false, 'offer_no_longer_valid'); }
+    if ((t.wi && !b.owned.includes(t.wi)) || t.wc > b.coins) return reply(c, m, false, 'you_do_not_have_that');
+    if ((t.gi && b.owned.includes(t.gi)) || (t.wi && a.owned.includes(t.wi))) return reply(c, m, false, 'already_has');
+    if (t.gi) { a.owned.splice(a.owned.indexOf(t.gi), 1); b.owned.push(t.gi); }
+    if (t.wi) { b.owned.splice(b.owned.indexOf(t.wi), 1); a.owned.push(t.wi); }
+    a.coins += t.wc - t.gc; b.coins += t.gc - t.wc;
+    for (const [uid, item] of [[t.from, t.gi], [t.to, t.wi]]) {
+      if (!item) continue; const p = store.docs['profiles/' + uid], f = item.split(':')[0];
+      if (p && String(p[f]).toLowerCase() === item.split(':')[1]) { const d = { tc: '#0d69ac', lc: '#4b974b', hc: '#2b1d12', sk: '#f5cd30', ht: 'none', gf: 'none', ac: 'none', hs: 'short' }; p[f] = d[f]; notifyDb('profiles/' + uid); }
+    }
+    trades.delete(t.tid); saveSoon(); pushWallet(t.from); pushWallet(t.to); award(t.from, 'trader'); award(t.to, 'trader');
+    clients.forEach(o => { if (o.uid === t.from) send(o, { t: 'note', text: (nameOf(t.to) || 'Your friend') + ' accepted your trade!' }); });
+    return reply(c, m, true);
+  }
+  if (op === 'decline') { if (t.to !== c.uid) return reply(c, m, false, 'not_yours'); trades.delete(t.tid); return reply(c, m, true); }
+  return reply(c, m, false, 'invalid_argument');
+}
+
+/* ---------- plays and likes ---------- */
+function gstat(g) { return store.gstats[g] || (store.gstats[g] = { p: 0, l: {} }); }
+function gstatsAll(c, m) {
+  const out = {}; for (const g of Object.keys(store.gstats)) { const x = store.gstats[g]; out[g] = { p: x.p, l: Object.keys(x.l).length, me: !!(c.uid && x.l[c.uid]) }; }
+  reply(c, m, true, null, out);
+}
+function like(c, m) {
+  if (!c.uid) return reply(c, m, false, 'not_signed_in');
+  const g = String(m.game || ''); if (!/^[a-z0-9]{1,16}$/.test(g)) return reply(c, m, false, 'invalid_argument');
+  const x = gstat(g); if (x.l[c.uid]) delete x.l[c.uid]; else { x.l[c.uid] = 1; award(c.uid, 'liker'); }
+  saveSoon(); reply(c, m, true, null, { l: Object.keys(x.l).length, me: !!x.l[c.uid] });
 }
 const BAD = ['fuck', 'shit', 'bitch', 'asshole', 'dick', 'pussy', 'cunt', 'nigg', 'fag', 'slut', 'whore', 'porn', 'rape'];
 function filterText(t) {
@@ -488,7 +566,10 @@ function onText(c, s) {
     case 'earn': return earn(c, m.k);
     case 'buy': return buy(c, m);
     case 'logout': if (m.token) { delete store.tokens[m.token]; saveSoon(); } c.uid = null; sendWallet(c); c.subs.forEach((sub, sid) => pushSub(c, sid, sub)); return;
-    case 'join': if (typeof m.room === 'string' && /^[A-Za-z0-9_\-]{1,64}$/.test(m.room) && !c.rooms.has(m.room)) joinRoom(c, m.room); return;
+    case 'join': if (typeof m.room === 'string' && /^[A-Za-z0-9_\-]{1,64}$/.test(m.room) && !c.rooms.has(m.room)) { joinRoom(c, m.room); const gj = /^pb-([a-z0-9]{1,16})-/.exec(m.room); if (gj) { gstat(gj[1]).p++; saveSoon(); } } return;
+    case 'trade': return trade(c, m);
+    case 'gstats': return gstatsAll(c, m);
+    case 'like': return like(c, m);
     case 'leave': return leaveRoom(c, String(m.room));
     case 'pres': {
       const e = c.rooms.get(m.room); if (!e || !m.p || typeof m.p !== 'object') return;
