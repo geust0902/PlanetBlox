@@ -2593,7 +2593,7 @@ async function startGame(gid,srv){
   try{
     leaveRoom();G.studio=false;
     loadWorld(gid,meta.tpl,recs,false);G.name=meta.n;
-    G.nobuild=!meta.builtin&&meta.o!==uid&&!(window.PBAUTH&&PBAUTH.isMod);applyBuildPerm();
+    G.nobuild=(meta.builtin||meta.o!==uid)&&!(window.PBAUTH&&PBAUTH.isMod);applyBuildPerm();
     loadBuild();
     if(srv){var room=await R.join('pb-'+gid+'-'+srv);enterRoom(room,gid,srv);}
     enterWorld(srv?'Joined '+meta.n+' on '+srvLabel(srv)+'. Say hi to the other players.':'Playing '+meta.n+' solo.');

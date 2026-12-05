@@ -589,10 +589,10 @@ function onText(c, s) {
     case 'emit': {
       const r = rooms.get(m.room); if (!r || !c.rooms.has(m.room) || !/^[a-z]{1,8}$/.test(m.topic || '')) return;
       if (JSON.stringify(m.data || null).length > 20000) return;
-      const gm = /^pb-(u[a-z0-9]+)-/.exec(m.room);
+      const gm = /^pb-([a-z0-9]+)-/.exec(m.room);
       if (gm && (m.topic === 'bk' || m.topic === 'bd' || m.topic === 'bp')) {
         const mine = c.uid && store.docs['games/' + c.uid];
-        if (c.uid && isMod(c.uid)) { /* moderators can build anywhere */ } else if (!mine || !Array.isArray(mine.list) || !mine.list.some(g => g && g.id === gm[1])) return; // only the creator can build in their game
+        if (c.uid && isMod(c.uid)) { /* moderators can build anywhere */ } else if (!gm[1].startsWith('u') || !mine || !Array.isArray(mine.list) || !mine.list.some(g => g && g.id === gm[1])) return; // only the creator can build in their own game; built-in games are locked for everyone but mods
       }
       r.forEach((e, peer) => { if (peer !== c.peer) send(e.c, { t: 'ev', room: m.room, topic: m.topic, peer: c.peer, data: m.data }); });
       return;
