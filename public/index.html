@@ -210,6 +210,8 @@ label.f{display:flex;flex-direction:column;gap:4px;font-weight:700;font-size:12p
 #joy{position:absolute;left:var(--gl);bottom:calc(var(--gb) + 28px);width:130px;height:130px;border-radius:50%;background:rgba(255,255,255,.12);border:2px solid var(--line);touch-action:none;display:none}
 #joy i{position:absolute;left:41px;top:41px;width:48px;height:48px;border-radius:50%;background:rgba(255,255,255,.5)}
 @media (pointer:coarse){#joy{display:block}#touch{display:none!important}#emoteBtn{bottom:calc(var(--gb) + 150px)}}
+#respawnBtn{right:var(--gr);bottom:calc(var(--gb) + 100px);padding:6px 12px;font:700 13px var(--font-ui);color:#fff;cursor:pointer;border:2px solid var(--line);border-radius:8px;position:absolute}
+@media (pointer:coarse){#respawnBtn{bottom:calc(var(--gb) + 110px)}}
 </style>
 <canvas id="c" aria-label="Game world"></canvas>
 <div id="tags"></div>
@@ -232,6 +234,7 @@ label.f{display:flex;flex-direction:column;gap:4px;font-weight:700;font-size:12p
   <div id="joy" aria-label="Move"><i></i></div>
   <div id="touch"><button class="u" data-k="KeyW" aria-label="Forward">&#9650;</button><button class="l" data-k="KeyA" aria-label="Left">&#9664;</button><button class="d" data-k="KeyS" aria-label="Back">&#9660;</button><button class="r" data-k="KeyD" aria-label="Right">&#9654;</button></div>
   <button id="jump" data-k="Space" aria-label="Jump">Jump</button>
+  <button id="respawnBtn" class="panel" type="button" aria-label="Respawn">Respawn</button>
   <button id="emoteBtn" class="panel" type="button" aria-label="Emotes">Emotes</button>
   <div id="emoteBar" class="panel" hidden></div>
 </div>
@@ -361,7 +364,7 @@ label.f{display:flex;flex-direction:column;gap:4px;font-weight:700;font-size:12p
       <div class="row"><label for="trackSel"><b>Song</b></label><select id="trackSel"></select></div>
       <div class="row"><label for="vol"><b>Volume</b></label><input type="range" id="vol" min="0" max="100" value="60"></div>
     </div>
-    <div class="row"><button class="jbtn" id="resumeBtn">Resume</button><button class="jbtn bad" id="leaveBtn">Leave Game</button></div>
+    <div class="row"><button class="jbtn" id="resumeBtn">Resume</button><button class="jbtn alt" id="respawnMenuBtn">Respawn</button><button class="jbtn bad" id="leaveBtn">Leave Game</button></div>
   </div>
 </div></div>
 
@@ -1318,6 +1321,9 @@ document.querySelectorAll('[data-k]').forEach(function(b){
   b.addEventListener('pointerdown',function(e){e.preventDefault();keys[k]=true;});
   ['pointerup','pointercancel','pointerleave'].forEach(function(n){b.addEventListener(n,function(){keys[k]=false;});});
 });
+/* respawn button */
+function doRespawn(){if(me.dead)return;respawn();sfx.jump();var m=$('pause');if(m&&!m.hidden)$('resumeBtn').click();}
+(function(){var rb=$('respawnBtn'),rm=$('respawnMenuBtn');if(rb)rb.onclick=doRespawn;if(rm)rm.onclick=doRespawn;})();
 /* emote menu */
 (function(){
   var bar=$('emoteBar'),btn=$('emoteBtn');if(!bar||!btn)return;
