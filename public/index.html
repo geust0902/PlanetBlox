@@ -401,7 +401,7 @@ label.f{display:flex;flex-direction:column;gap:4px;font-weight:700;font-size:12p
         setConn(true);
       };
       if(token){
-        var id=nid++;pend[id]={res:function(m){if(m.ok){uid=m.uid;profile=m.profile;token=m.token;window.PBAUTH&&(window.PBAUTH.isMod=!!m.mod,window.PBAUTH.isOwner=!!m.owner);}else{token=null;uid=null;try{localStorage.removeItem('pb-token');}catch(e){}}authCbs.forEach(function(f){f();});after();},rej:function(){after();}};
+        var id=nid++;pend[id]={res:function(m){if(m.ok){uid=m.uid;profile=m.profile;token=m.token;window.PBAUTH&&(window.PBAUTH.isMod=!!m.mod,window.PBAUTH.isOwner=!!m.owner,window.PBAUTH.role=m.role|0);}else{token=null;uid=null;try{localStorage.removeItem('pb-token');}catch(e){}}authCbs.forEach(function(f){f();});after();},rej:function(){after();}};
         ws.send(JSON.stringify({t:'auth',op:'resume',token:token,id:id}));
       }else after();
     };
@@ -474,20 +474,20 @@ label.f{display:flex;flex-direction:column;gap:4px;font-weight:700;font-size:12p
     return Promise.resolve(null);
   }};
   /* accounts */
-  function done(m){if(m.ok){window.PBAUTH.isMod=!!m.mod;window.PBAUTH.isOwner=!!m.owner;uid=m.uid;profile=m.profile;token=m.token;try{localStorage.setItem('pb-token',token);}catch(e){}return {ok:true,uid:uid,profile:profile};}return {ok:false,err:m.err||'Something went wrong.'};}
+  function done(m){if(m.ok){window.PBAUTH.isMod=!!m.mod;window.PBAUTH.isOwner=!!m.owner;window.PBAUTH.role=m.role|0;uid=m.uid;profile=m.profile;token=m.token;try{localStorage.setItem('pb-token',token);}catch(e){}return {ok:true,uid:uid,profile:profile};}return {ok:false,err:m.err||'Something went wrong.'};}
   window.PBAUTH={
     get uid(){return uid;},get profile(){return profile;},
     onResume:function(f){authCbs.push(f);},
     get daily(){return W.daily;},get quests(){return W.quests;},
     call:function(t,o){o=o||{};o.t=t;return req(o).then(function(m){return {ok:true,data:m.data};},function(x){return {ok:false,err:x&&x.code};});},
     get coins(){return W.coins;},get owned(){return W.owned;},get badges(){return W.badges;},get ev(){return W.ev;},onWallet:function(f){walCbs.push(f);},
-    isMod:false,isOwner:false,
+    isMod:false,isOwner:false,role:0,
     mod:function(cmd,target){return req({t:'mod',cmd:cmd,target:target}).then(function(){return {ok:true};},function(x){return {ok:false,err:x&&x.code};});},
     earn:function(k){tx({t:'earn',k:k});},
     buy:function(item){return req({t:'buy',item:item}).then(function(){return {ok:true};},function(e){return {ok:false,err:e&&e.code};});},
     login:function(name,pw){return req({t:'auth',op:'login',name:name,pw:pw}).then(done,function(){return {ok:false,err:'Cannot reach the server.'};});},
     register:function(name,pw,ge,tc){return req({t:'auth',op:'register',name:name,pw:pw,ge:ge,tc:tc}).then(done,function(){return {ok:false,err:'Cannot reach the server.'};});},
-    logout:function(){window.PBAUTH.isMod=false;window.PBAUTH.isOwner=false;tx({t:'logout',token:token});token=null;uid=null;profile=null;try{localStorage.removeItem('pb-token');}catch(e){}}
+    logout:function(){window.PBAUTH.isMod=false;window.PBAUTH.isOwner=false;window.PBAUTH.role=0;tx({t:'logout',token:token});token=null;uid=null;profile=null;try{localStorage.removeItem('pb-token');}catch(e){}}
   };
 })();
 
@@ -1659,7 +1659,7 @@ function sendSay(t){
   if(net.room)net.room.presence({say:{k:++net.sayK,t:t}}).catch(noop);
 }
 function applyRemote(rm,pr){
-  var e=rm.e,n=(pr.md?'[MOD] ':'')+(cleanName(pr.n)||'Player');
+  var e=rm.e,n=(pr.md?'['+(['','STARTER MOD','MOD','ADMIN','OWNER'][pr.md|0]||'MOD')+'] ':'')+(cleanName(pr.n)||'Player');
   if(n!==e.name){e.name=n;e.tag.lastChild.textContent=n;boardDirty=true;}
   var lkKey=JSON.stringify(pr.lk||{});
   if(lkKey!==rm.lkKey){rm.lkKey=lkKey;e.setLook(parseLook(pr.lk));}
@@ -1973,7 +1973,7 @@ function renderPicker(gBox,sBox,state){
 var gS={g:'boy',tc:'#111111',guest:true},aS={g:'boy',tc:TORSOS[0]};
 function enterSite(ident){
   acct.mode=ident.mode;acct.uid=ident.uid||null;acct.name=ident.name;acct.gender=ident.gender;acct.tc=ident.tc;
-  var shown=((window.PBAUTH&&PBAUTH.isMod&&ident.mode==='user'&&PBAUTH.uid)?'[MOD] ':'')+ident.name;
+  var shown=((window.PBAUTH&&PBAUTH.isMod&&ident.mode==='user'&&PBAUTH.uid)?'['+(['','STARTER MOD','MOD','ADMIN','OWNER'][PBAUTH.role|0]||'MOD')+'] ':'')+ident.name;
   me.name=ident.name;me.tag.lastChild.textContent=shown;
   me.setLook(ident.look||(ident.mode==='guest'?guestLook(ident.gender):mkLook(ident.gender,ident.tc)));
   $('who').textContent=ident.name+(ident.mode==='guest'?' (guest)':'');
@@ -2431,7 +2431,7 @@ function renderShop(){
   box.appendChild(aw);
   box.appendChild(el('p','muted','Prices are in coins. Items you buy are yours forever and other players see them on your character.'));
 }
-var modQ='';
+var modQ='';var NEEDLV={ban:2,unban:2,givecoins:3,setcoins:3,giveitem:3,takeitem:3,allitems:3,resetpw:3,rename:3,deleteaccount:3,kill:2,freeze:2,unfreeze:2,heal:2,speed:2};
 async function renderMod(){
   var box=$('modBox');if(!box)return;
   if(!(window.PBAUTH&&PBAUTH.isMod)){box.textContent='Moderators only.';return;}
@@ -2441,15 +2441,16 @@ async function renderMod(){
   async function act(cmd,t,arg,keep){var x=await PBAUTH.call('mod',{cmd:cmd,target:t,arg:arg});toast(x.ok?'Done: '+cmd+' '+(t||''):'Failed ('+(x.err||'error')+')');if(keep)keep(x);else renderMod();return x;}
   box.appendChild(el('p','muted','Accounts: '+D.accounts+' - Online now: '+D.online+' - Games running: '+D.rooms));
   // announcement + maintenance
-  box.appendChild(el('h4',null,'Announcement'));
+  var MYR=PBAUTH.role|0;box.appendChild(el('p','muted','Your role: '+['','Starter Mod','Mod','Admin','Owner'][MYR]));
+  if(MYR>=2){box.appendChild(el('h4',null,'Announcement'));
   var an=el('input');an.placeholder='Message to show every player';an.maxLength=140;an.style.width='60%';
   var ab=el('button','jbtn','Send to everyone');ab.onclick=function(){if(an.value.trim())act('announce','',an.value,function(){an.value='';});};
-  box.appendChild(an);box.appendChild(ab);
-  box.appendChild(el('h4',null,'Maintenance mode: '+(D.maintenance?'ON (only mods can log in)':'off')));
+  box.appendChild(an);box.appendChild(ab);}
+  if(MYR>=3){box.appendChild(el('h4',null,'Maintenance mode: '+(D.maintenance?'ON (only mods can log in)':'off')));
   var mta=el('textarea');mta.rows=3;mta.maxLength=300;mta.style.cssText='width:100%;margin:6px 0';mta.placeholder='Message players will see (optional)';mta.value=D.maintMsg||'';box.appendChild(mta);
   var mlab=el('label',null,'');var mcb=document.createElement('input');mcb.type='checkbox';mcb.checked=!!D.maintMusic;mlab.appendChild(mcb);mlab.appendChild(document.createTextNode(' Play music on the waiting screen'));mlab.style.display='block';mlab.style.margin='6px 0';box.appendChild(mlab);
   var mb=el('button','jbtn '+(D.maintenance?'':'bad'),D.maintenance?'Turn OFF':'Turn ON (kicks everyone who is not a mod)');mb.onclick=async function(){var x=await PBAUTH.call('mod',{cmd:'maintenance',arg:!D.maintenance,music:mcb.checked,msg:mta.value});toast(x.ok?'Done.':'Failed ('+(x.err||'error')+')');renderMod();};box.appendChild(mb);
-  if(D.maintenance){var mu=el('button','jbtn alt','Save message and music');mu.style.marginLeft='8px';mu.onclick=async function(){var x=await PBAUTH.call('mod',{cmd:'maintenance',arg:true,music:mcb.checked,msg:mta.value});toast(x.ok?'Saved.':'Failed');renderMod();};box.appendChild(mu);}
+  if(D.maintenance){var mu=el('button','jbtn alt','Save message and music');mu.style.marginLeft='8px';mu.onclick=async function(){var x=await PBAUTH.call('mod',{cmd:'maintenance',arg:true,music:mcb.checked,msg:mta.value});toast(x.ok?'Saved.':'Failed');renderMod();};box.appendChild(mu);}}
   // player search
   box.appendChild(el('h4',null,'Players'));
   var q=el('input');q.placeholder='Search username (blank = everyone)';q.value=modQ;
@@ -2457,13 +2458,14 @@ async function renderMod(){
   async function search(){modQ=q.value;var u=await PBAUTH.call('mod',{cmd:'users',target:q.value});res.textContent='';if(!u.ok){res.appendChild(el('p','err','Failed ('+(u.err||'error')+')'));return;}if(!u.data.length)res.appendChild(el('p','muted','No players found.'));u.data.forEach(function(p){playerRow(res,p);});}
   function playerRow(parent,p){
     var row=el('div','srow');
-    var tags=(p.owner?' [OWNER]':p.mod?' [MOD]':'')+(p.online?' - online':'')+(p.banned?' - BANNED':'')+(p.muted?' - muted':'');
+    var tags=(p.role?' ['+['','STARTER MOD','MOD','ADMIN','OWNER'][p.role]+']':'')+(p.online?' - online':'')+(p.banned?' - BANNED':'')+(p.muted?' - muted':'');
     row.appendChild(el('span','sn',p.n+tags));row.appendChild(el('span','sc',p.coins+' coins, '+p.items+' items'));
     var det=el('div');det.style.cssText='display:none;padding:6px 0';
     var tb=el('button','jbtn alt','Manage');tb.onclick=function(){det.style.display=det.style.display==='none'?'block':'none';};row.appendChild(tb);
     parent.appendChild(row);parent.appendChild(det);
-    if(p.owner){det.appendChild(el('p','muted','Owners are protected and cannot be changed by other mods.'));return;}
+    var ME=PBAUTH.role|0;if((p.role|0)>=ME){det.appendChild(el('p','muted',p.owner?'Owners are protected and cannot be changed by other staff.':'You can only manage people with a lower role than you.'));return;}
     function btn(label,cmd,cls,needArg,ph){
+      if(ME<(NEEDLV[cmd]||1))return;
       var inp=null;if(needArg){inp=el('input');inp.placeholder=ph||'';inp.style.width='130px';det.appendChild(inp);}
       var b=el('button','jbtn '+(cls||'alt'),label);b.onclick=async function(){var a=inp?inp.value:undefined;if(needArg&&!a){toast('Type a value first.');return;}await act(cmd,p.n,a,function(){search();});};det.appendChild(b);det.appendChild(document.createElement('br'));
     }
@@ -2472,7 +2474,7 @@ async function renderMod(){
     btn('Give item','giveitem','',true,'e.g. ht:crown');btn('Take item','takeitem','',true,'e.g. ht:crown');btn('Give ALL items','allitems');
     btn('Reset password','resetpw','',true,'new password');btn('Rename','rename','',true,'new username');
     btn('Kill','kill');btn('Freeze','freeze');btn('Unfreeze','unfreeze');btn('Heal','heal');btn('Set speed','speed','',true,'1 = normal, 3 = fast');
-    btn(p.mod?'Remove mod':'Make mod',p.mod?'removemod':'addmod');
+    if(ME>=3){var rs=el('select');[['none','No role'],['starter','Starter Mod'],['mod','Mod']].concat(ME>=4?[['admin','Admin']]:[]).forEach(function(o){var op=el('option',null,o[1]);op.value=o[0];rs.appendChild(op);});rs.value=['none','starter','mod','admin'][p.role|0];det.appendChild(rs);var rb=el('button','jbtn','Set role');rb.onclick=function(){act('setrole',p.n,rs.value,function(){search();});};det.appendChild(rb);}
     btn('DELETE ACCOUNT','deleteaccount','bad');
   }
   q.onkeydown=function(e){if(e.key==='Enter')search();};go.onclick=search;
@@ -2640,7 +2642,7 @@ async function startGame(gid,srv){
   try{
     leaveRoom();G.studio=false;
     loadWorld(gid,meta.tpl,recs,false);G.name=meta.n;
-    G.nobuild=(meta.builtin||meta.o!==uid)&&!(window.PBAUTH&&PBAUTH.isMod);applyBuildPerm();
+    G.nobuild=(meta.builtin||meta.o!==uid)&&!(window.PBAUTH&&PBAUTH.role>=2);applyBuildPerm();
     loadBuild();
     if(srv){var room=await R.join('pb-'+gid+'-'+srv);enterRoom(room,gid,srv);}
     enterWorld(srv?'Joined '+meta.n+' on '+srvLabel(srv)+'. Say hi to the other players.':'Playing '+meta.n+' solo.');

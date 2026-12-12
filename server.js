@@ -9,7 +9,7 @@ const backupTokens = new Map();
 /* ---------- persistent store ---------- */
 // Durable storage: set DATABASE_URL to a free Neon Postgres connection string and data survives restarts.
 // Without it, data is kept in a local file (lost when a free Render service restarts).
-let store = { docs: {}, users: {}, tokens: {}, wallets: {}, bans: {}, mods: [], times: {}, reports: [], muted: {}, maint: false, maintMusic: false, gstats: {} };
+let store = { docs: {}, users: {}, tokens: {}, wallets: {}, bans: {}, mods: [], times: {}, reports: [], muted: {}, maint: false, maintMusic: false, gstats: {}, roles: {} };
 const DBURL = process.env.DATABASE_URL || '';
 let SQL_URL = process.env.PB_SQL_URL || '';
 let pgPool = null;
@@ -409,8 +409,17 @@ function report(c, m) {
 const envMods = () => String(process.env.MODS || '').toLowerCase().split(',').map(x => x.trim()).filter(Boolean);
 function nameOf(uid) { const p = store.docs['profiles/' + uid]; return p && p.name; }
 const extraMods = () => String(process.env.EXTRA_MODS || '').toLowerCase().split(',').map(x => x.trim()).filter(Boolean);
-function isMod(uid) { const n = (nameOf(uid) || '').toLowerCase(); return !!n && (envMods().includes(n) || extraMods().includes(n) || (store.mods || []).includes(n)); }
-const isOwner = uid => { const n = (nameOf(uid) || '').toLowerCase(); return !!n && envMods().includes(n); };
+const ROLE_NAMES = { 0: 'player', 1: 'starter', 2: 'mod', 3: 'admin', 4: 'owner' };
+function roleLevel(uid) {
+  const n = (nameOf(uid) || '').toLowerCase(); if (!n) return 0;
+  if (envMods().includes(n)) return 4;
+  store.roles = store.roles || {};
+  if (store.roles[n]) return store.roles[n];
+  if (extraMods().includes(n) || (store.mods || []).includes(n)) return 2;
+  return 0;
+}
+function isMod(uid) { return roleLevel(uid) >= 1; }
+const isOwner = uid => roleLevel(uid) === 4;
 function kickUser(uid, ban) {
   clients.forEach(o => { if (o.uid === uid) { send(o, { t: 'kicked', ban: !!ban }); if (ban) o.uid = null; [...o.rooms.keys()].filter(n => n !== '_lobby').forEach(n => leaveRoom(o, n)); } });
 }
@@ -429,15 +438,20 @@ function handleMod(c, m) {
   if (!c.uid || !isMod(c.uid)) return r(false, 'not_mod');
   const cmd = String(m.cmd || ''), target = String(m.target || '').toLowerCase().replace(/[^a-z0-9_]/g, '');
   const u = store.users[target], arg = m.arg;
+  const myLv = roleLevel(c.uid);
+  const NEED = { list: 1, users: 1, clearreports: 1, kick: 1, mute: 1, unmute: 1, ban: 2, unban: 2, deletegame: 2, cleartimes: 2, announce: 2, kill: 2, freeze: 2, unfreeze: 2, heal: 2, speed: 2, bring: 2,
+    givecoins: 3, setcoins: 3, giveitem: 3, takeitem: 3, allitems: 3, rename: 3, resetpw: 3, deleteaccount: 3, maintenance: 3, setrole: 3, addmod: 3, removemod: 3, backup: 4, privategames: 4, getdoc: 4, setdoc: 4, deldoc: 4 };
+  if (!(cmd in NEED)) return r(false, 'invalid_argument');
+  if (myLv < NEED[cmd]) return r(false, 'need_' + ROLE_NAMES[NEED[cmd]]);
   // commands that need no target
   if (cmd === 'list') {
     const online = new Set(); clients.forEach(o => { if (o.uid) online.add(o.uid); });
-    return r(true, null, { reports: store.reports.slice(-50).reverse(), bans: Object.keys(store.bans).map(id => nameOf(id)).filter(Boolean), muted: Object.keys(store.muted).filter(id => store.muted[id] > Date.now()).map(id => nameOf(id)).filter(Boolean), mods: [...new Set([...envMods(), ...(store.mods || [])])], maintenance: !!store.maint, maintMusic: !!store.maintMusic, maintMsg: store.maintMsg || '', accounts: Object.keys(store.users).length, online: online.size, connections: clients.size, rooms: [...rooms.keys()].filter(n => n !== '_lobby').length });
+    return r(true, null, { reports: store.reports.slice(-50).reverse(), bans: Object.keys(store.bans).map(id => nameOf(id)).filter(Boolean), muted: Object.keys(store.muted).filter(id => store.muted[id] > Date.now()).map(id => nameOf(id)).filter(Boolean), mods: [...new Set([...envMods(), ...extraMods(), ...(store.mods || []), ...Object.keys(store.roles || {})])], maintenance: !!store.maint, maintMusic: !!store.maintMusic, maintMsg: store.maintMsg || '', accounts: Object.keys(store.users).length, online: online.size, connections: clients.size, rooms: [...rooms.keys()].filter(n => n !== '_lobby').length });
   }
   if (cmd === 'users') {
     const q = String(m.target || '').toLowerCase().replace(/[^a-z0-9_]/g, '');
     const on = new Set(); clients.forEach(o => { if (o.uid) on.add(o.uid); });
-    const out = Object.keys(store.users).filter(n => !q || n.includes(q)).slice(0, 40).map(n => { const id = store.users[n].uid; const w = store.wallets[id]; return { n: nameOf(id) || n, coins: w ? w.coins : 0, items: w ? w.owned.length : 0, mod: isMod(id), owner: isOwner(id), banned: !!store.bans[id], muted: (store.muted[id] || 0) > Date.now(), online: on.has(id) }; });
+    const out = Object.keys(store.users).filter(n => !q || n.includes(q)).slice(0, 40).map(n => { const id = store.users[n].uid; const w = store.wallets[id]; return { n: nameOf(id) || n, coins: w ? w.coins : 0, items: w ? w.owned.length : 0, mod: isMod(id), owner: isOwner(id), role: roleLevel(id), banned: !!store.bans[id], muted: (store.muted[id] || 0) > Date.now(), online: on.has(id) }; });
     return r(true, null, out);
   }
   if (cmd === 'backup') {
@@ -488,7 +502,7 @@ function handleMod(c, m) {
   if (cmd === 'cleartimes') { const g = String(m.target || ''); if (store.times[g]) { delete store.times[g]; saveSoon(); return r(true); } return r(false, 'not_found'); }
   // commands that act on a player
   if (!u) return r(false, 'not_found');
-  if (isOwner(u.uid) && u.uid !== c.uid) return r(false, 'protected_owner');
+  if (u.uid !== c.uid && roleLevel(u.uid) >= myLv) return r(false, roleLevel(u.uid) === 4 ? 'protected_owner' : 'higher_or_equal_role');
   const w = wallet(u.uid);
   switch (cmd) {
     case 'unban': delete store.bans[u.uid]; saveSoon(); return r(true);
@@ -512,13 +526,23 @@ function handleMod(c, m) {
     case 'rename': {
       const nn = clean(arg); if (!/^[A-Za-z0-9_]{3,16}$/.test(nn)) return r(false, 'invalid_argument');
       const lower = nn.toLowerCase(); if (store.users[lower] && lower !== target) return r(false, 'taken');
-      const rec = store.users[target]; delete store.users[target]; store.users[lower] = rec; store.mods = (store.mods || []).map(x => x === target ? lower : x);
+      const rec = store.users[target]; delete store.users[target]; store.users[lower] = rec; store.mods = (store.mods || []).map(x => x === target ? lower : x); if (store.roles && store.roles[target]) { store.roles[lower] = store.roles[target]; delete store.roles[target]; }
       const p = store.docs['profiles/' + u.uid]; if (p) { p.name = nn; p.lower = lower; notifyDb('profiles/' + u.uid); }
       saveSoon(); kickUser(u.uid, false); return r(true);
     }
     case 'deleteaccount': if (u.uid === c.uid) return r(false, 'cannot_delete_self'); deleteAccount(u.uid); return r(true);
-    case 'addmod': { if (!store.mods.includes(target)) store.mods.push(target); saveSoon(); return r(true); }
-    case 'removemod': { if (envMods().includes(target)) return r(false, 'protected_owner'); store.mods = store.mods.filter(x => x !== target); saveSoon(); return r(true); }
+    case 'setrole': case 'addmod': case 'removemod': {
+      let lv = cmd === 'addmod' ? 2 : cmd === 'removemod' ? 0 : ({ none: 0, starter: 1, mod: 2, admin: 3 })[String(arg || '').toLowerCase()];
+      if (lv === undefined) return r(false, 'invalid_argument');
+      if (lv >= myLv) return r(false, 'cannot_give_that_role');
+      if (envMods().includes(target)) return r(false, 'protected_owner');
+      store.roles = store.roles || {};
+      if (lv) store.roles[target] = lv; else delete store.roles[target];
+      store.mods = (store.mods || []).filter(x => x !== target);
+      if (extraMods().includes(target) && !lv) return r(false, 'set_in_server_settings');
+      saveSoon(); clients.forEach(o => { if (o.uid === u.uid) send(o, { t: 'note', text: lv ? 'You are now: ' + ROLE_NAMES[lv] + '. Log out and back in to see your tools.' : 'Your staff role was removed.' }); });
+      return r(true);
+    }
     case 'kill': case 'freeze': case 'unfreeze': case 'bring': case 'speed': case 'heal': {
       let hit = 0;
       clients.forEach(o => { if (o.uid === u.uid) { hit++; send(o, { t: 'modact', act: cmd, x: Number(m.x) || 0, y: Number(m.y) || 0, z: Number(m.z) || 0, v: Number(arg) || 1 }); } });
@@ -540,7 +564,7 @@ function authReply(c, id, uid, token) {
   if (store.bans[uid]) return send(c, { t: 'auth', id, ok: false, err: 'This account has been banned.' });
   const prof = store.docs['profiles/' + uid] || null;
   c.uid = uid;
-  send(c, { t: 'auth', id, ok: true, uid, token, profile: prof, mod: isMod(uid), owner: isOwner(uid) });
+  send(c, { t: 'auth', id, ok: true, uid, token, profile: prof, mod: isMod(uid), owner: isOwner(uid), role: roleLevel(uid) });
   sendWallet(c);
 }
 function handleAuth(c, m) {
@@ -596,6 +620,7 @@ function onText(c, s) {
     case 'pres': {
       const e = c.rooms.get(m.room); if (!e || !m.p || typeof m.p !== 'object') return;
       if (JSON.stringify(m.p).length > 2000) return;
+      m.p.md = c.uid ? roleLevel(c.uid) : 0;
       if (m.p.say) {
         const sy = m.p.say, now2 = Date.now();
         if (!sy || typeof sy.t !== 'string' || now2 - (c.lastSay || 0) < 700) { delete m.p.say; }
@@ -603,7 +628,7 @@ function onText(c, s) {
         else { c.lastSay = now2; m.p.say = { k: sy.k, t: filterText(sy.t) }; }
       }
       Object.assign(e.presence, m.p);
-      if (c.uid && isMod(c.uid)) e.presence.md = 1; else delete e.presence.md;
+      if (c.uid && roleLevel(c.uid)) e.presence.md = roleLevel(c.uid); else delete e.presence.md;
       if (m.room === '_lobby') return broadcastPeers(m.room, [], []);
       rooms.get(m.room).forEach((o, peer) => { if (peer !== c.peer) send(o.c, { t: 'peers', room: m.room, peers: [{ peer: c.peer, isMe: false, presence: e.presence }], joined: [], left: [] }); });
       return;
@@ -614,7 +639,7 @@ function onText(c, s) {
       const gm = /^pb-([a-z0-9]+)-/.exec(m.room);
       if (gm && (m.topic === 'bk' || m.topic === 'bd' || m.topic === 'bp')) {
         const mine = c.uid && store.docs['games/' + c.uid];
-        if (c.uid && isMod(c.uid)) { /* moderators can build anywhere */ } else if (!gm[1].startsWith('u') || !mine || !Array.isArray(mine.list) || !mine.list.some(g => g && g.id === gm[1])) return; // only the creator can build in their own game; built-in games are locked for everyone but mods
+        if (c.uid && roleLevel(c.uid) >= 2) { /* mods and above can build anywhere */ } else if (!gm[1].startsWith('u') || !mine || !Array.isArray(mine.list) || !mine.list.some(g => g && g.id === gm[1])) return; // only the creator can build in their own game; built-in games are locked for everyone but mods
       }
       r.forEach((e, peer) => { if (peer !== c.peer) send(e.c, { t: 'ev', room: m.room, topic: m.topic, peer: c.peer, data: m.data }); });
       return;
