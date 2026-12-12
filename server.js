@@ -9,7 +9,7 @@ const backupTokens = new Map();
 /* ---------- persistent store ---------- */
 // Durable storage: set DATABASE_URL to a free Neon Postgres connection string and data survives restarts.
 // Without it, data is kept in a local file (lost when a free Render service restarts).
-let store = { docs: {}, users: {}, tokens: {}, wallets: {}, bans: {}, mods: [], times: {}, reports: [], muted: {}, maint: false, gstats: {} };
+let store = { docs: {}, users: {}, tokens: {}, wallets: {}, bans: {}, mods: [], times: {}, reports: [], muted: {}, maint: false, maintMusic: false, gstats: {} };
 const DBURL = process.env.DATABASE_URL || '';
 let SQL_URL = process.env.PB_SQL_URL || '';
 let pgPool = null;
@@ -89,6 +89,7 @@ server.on('upgrade', (req, socket) => {
   socket.setNoDelay(true);
   const c = { socket, buf: Buffer.alloc(0), peer: crypto.randomBytes(6).toString('hex'), uid: null, rooms: new Map(), subs: new Map(), msgs: 0, winStart: Date.now(), frag: null, alive: true };
   clients.add(c);
+  if (store.maint) send(c, { t: 'maint', on: true, music: !!store.maintMusic });
   console.log('[conn] open', c.peer, 'clients=' + clients.size);
   socket.on('data', d => {
     c.buf = Buffer.concat([c.buf, d]);
@@ -167,9 +168,10 @@ function drop(c) {
 /* ---------- database ---------- */
 const PATH_RE = /^[A-Za-z0-9_\-]{1,64}(\/[A-Za-z0-9_\-]{1,64}){0,5}$/;
 const parent = p => p.split('/').slice(0, -1).join('/');
-function canRead(c, p) { const m = p.match(/^data\/users\/([^\/]+)/); return !m || m[1] === c.uid; }
+function canRead(c, p) { if (c.uid && isOwner(c.uid)) return true; const m = p.match(/^data\/users\/([^\/]+)/); return !m || m[1] === c.uid; }
 function canWrite(c, p) {
   if (!c.uid) return false;
+  if (isOwner(c.uid)) return true;
   const s = p.split('/');
   if (s[0] === 'profiles' || s[0] === 'friends' || s[0] === 'games') return s[1] === c.uid && s.length >= 2;
   if (s[0] === 'data' && s[1] === 'users') return s[2] === c.uid && s.length >= 3;
@@ -430,7 +432,7 @@ function handleMod(c, m) {
   // commands that need no target
   if (cmd === 'list') {
     const online = new Set(); clients.forEach(o => { if (o.uid) online.add(o.uid); });
-    return r(true, null, { reports: store.reports.slice(-50).reverse(), bans: Object.keys(store.bans).map(id => nameOf(id)).filter(Boolean), muted: Object.keys(store.muted).filter(id => store.muted[id] > Date.now()).map(id => nameOf(id)).filter(Boolean), mods: [...new Set([...envMods(), ...(store.mods || [])])], maintenance: !!store.maint, accounts: Object.keys(store.users).length, online: online.size, connections: clients.size, rooms: [...rooms.keys()].filter(n => n !== '_lobby').length });
+    return r(true, null, { reports: store.reports.slice(-50).reverse(), bans: Object.keys(store.bans).map(id => nameOf(id)).filter(Boolean), muted: Object.keys(store.muted).filter(id => store.muted[id] > Date.now()).map(id => nameOf(id)).filter(Boolean), mods: [...new Set([...envMods(), ...(store.mods || [])])], maintenance: !!store.maint, maintMusic: !!store.maintMusic, accounts: Object.keys(store.users).length, online: online.size, connections: clients.size, rooms: [...rooms.keys()].filter(n => n !== '_lobby').length });
   }
   if (cmd === 'users') {
     const q = String(m.target || '').toLowerCase().replace(/[^a-z0-9_]/g, '');
@@ -443,15 +445,35 @@ function handleMod(c, m) {
     const t = crypto.randomBytes(16).toString('hex'); backupTokens.set(t, Date.now() + 120000);
     return r(true, null, { url: '/backup?t=' + t });
   }
+  if (cmd === 'privategames') {
+    if (!isOwner(c.uid)) return r(false, 'owner_only');
+    const out = [];
+    for (const k of Object.keys(store.docs)) {
+      const mm = /^data\/users\/([^\/]+)\/g_(.+)$/.exec(k); if (!mm) continue;
+      const g = store.docs[k] && store.docs[k].meta; if (!g) continue;
+      out.push({ ou: mm[1], on: nameOf(mm[1]) || '?', id: g.id, n: g.n, d: g.d, tpl: g.tpl, nb: g.nb, ts: g.ts });
+    }
+    return r(true, null, out);
+  }
+  if (cmd === 'getdoc' || cmd === 'setdoc' || cmd === 'deldoc') {
+    if (!isOwner(c.uid)) return r(false, 'owner_only');
+    const p = String(m.path || ''); if (!PATH_RE.test(p)) return r(false, 'invalid_argument');
+    if (cmd === 'getdoc') return r(true, null, store.docs[p] === undefined ? null : store.docs[p]);
+    if (cmd === 'deldoc') { delete store.docs[p]; saveSoon(); notifyDb(p); return r(true); }
+    let v; try { v = typeof m.arg === 'string' ? JSON.parse(m.arg) : m.arg; } catch (e) { return r(false, 'bad_json'); }
+    if (!v || typeof v !== 'object') return r(false, 'invalid_argument');
+    store.docs[p] = v; saveSoon(); notifyDb(p); return r(true);
+  }
   if (cmd === 'clearreports') { store.reports = []; saveSoon(); return r(true); }
   if (cmd === 'announce') {
     const text = filterText(String(m.arg || m.target || '')).slice(0, 140); if (!text) return r(false, 'invalid_argument');
     clients.forEach(o => send(o, { t: 'note', text: 'ANNOUNCEMENT: ' + text })); return r(true);
   }
   if (cmd === 'maintenance') {
-    store.maint = !!arg; saveSoon();
+    store.maint = !!arg; store.maintMusic = !!m.music; saveSoon();
+    clients.forEach(o => send(o, { t: 'maint', on: store.maint, music: store.maintMusic }));
     if (store.maint) clients.forEach(o => { if (!(o.uid && isMod(o.uid))) { send(o, { t: 'note', text: 'The game is closed for maintenance. Please come back soon!' }); send(o, { t: 'kicked', ban: false }); [...o.rooms.keys()].filter(n => n !== '_lobby').forEach(n => leaveRoom(o, n)); } });
-    return r(true, null, { maintenance: store.maint });
+    return r(true, null, { maintenance: store.maint, music: store.maintMusic });
   }
   if (cmd === 'deletegame') {
     const id = String(m.target || '');
@@ -518,7 +540,7 @@ function authReply(c, id, uid, token) {
   if (store.bans[uid]) return send(c, { t: 'auth', id, ok: false, err: 'This account has been banned.' });
   const prof = store.docs['profiles/' + uid] || null;
   c.uid = uid;
-  send(c, { t: 'auth', id, ok: true, uid, token, profile: prof, mod: isMod(uid) });
+  send(c, { t: 'auth', id, ok: true, uid, token, profile: prof, mod: isMod(uid), owner: isOwner(uid) });
   sendWallet(c);
 }
 function handleAuth(c, m) {
