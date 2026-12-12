@@ -450,7 +450,7 @@ function handleMod(c, m) {
   }
   if (cmd === 'maintenance') {
     store.maint = !!arg; saveSoon();
-    if (store.maint) clients.forEach(o => { if (o.uid && !isMod(o.uid)) { send(o, { t: 'note', text: 'The server is in maintenance mode. Please come back soon.' }); kickUser(o.uid, false); } });
+    if (store.maint) clients.forEach(o => { if (!(o.uid && isMod(o.uid))) { send(o, { t: 'note', text: 'The game is closed for maintenance. Please come back soon!' }); send(o, { t: 'kicked', ban: false }); [...o.rooms.keys()].filter(n => n !== '_lobby').forEach(n => leaveRoom(o, n)); } });
     return r(true, null, { maintenance: store.maint });
   }
   if (cmd === 'deletegame') {
@@ -566,7 +566,7 @@ function onText(c, s) {
     case 'earn': return earn(c, m.k);
     case 'buy': return buy(c, m);
     case 'logout': if (m.token) { delete store.tokens[m.token]; saveSoon(); } c.uid = null; sendWallet(c); c.subs.forEach((sub, sid) => pushSub(c, sid, sub)); return;
-    case 'join': if (typeof m.room === 'string' && /^[A-Za-z0-9_\-]{1,64}$/.test(m.room) && !c.rooms.has(m.room)) { joinRoom(c, m.room); const gj = /^pb-([a-z0-9]{1,16})-/.exec(m.room); if (gj) { gstat(gj[1]).p++; saveSoon(); } } return;
+    case 'join': if (store.maint && m.room !== '_lobby' && !(c.uid && isMod(c.uid))) { send(c, { t: 'note', text: 'The game is closed for maintenance. Please come back soon!' }); send(c, { t: 'kicked', ban: false }); return; } if (typeof m.room === 'string' && /^[A-Za-z0-9_\-]{1,64}$/.test(m.room) && !c.rooms.has(m.room)) { joinRoom(c, m.room); const gj = /^pb-([a-z0-9]{1,16})-/.exec(m.room); if (gj) { gstat(gj[1]).p++; saveSoon(); } } return;
     case 'trade': return trade(c, m);
     case 'gstats': return gstatsAll(c, m);
     case 'like': return like(c, m);
