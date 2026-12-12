@@ -605,7 +605,54 @@ function scatterCoins(seed,n,rmin,rmax,y){
   var r=rng(seed);
   for(var i=0;i<n;i++){var a=r()*6.283,d=rmin+r()*(rmax-rmin);addCoin(Math.cos(a)*d,y||2.2,Math.sin(a)*d);}
 }
+var coinSpots=[];
 var WORLDS={
+  burg:function(){
+    ground('#5bb552');spawnPad(0,6);
+    var i,j,r=rng(77);
+    var RD='#3a3d44';
+    /* roads: main street east-west, avenues north-south */
+    plat(0,0.1,0,320,16,RD);plat(-70,0.1,-10,16,300,RD);plat(70,0.1,-10,16,300,RD);plat(0,0.1,-80,320,12,RD);
+    for(i=-150;i<=150;i+=20){addBrick(i,0.15,0,8,0.2,0.8,'#f5cd30',{fixed:true,noshadow:true});}
+    function building(x,z,w,d,h,wall,roof,name,sub,facing){
+      var hw=w/2,hd=d/2;
+      addBrick(x,h/2,z-hd,w,h,1.6,wall,{fixed:true});addBrick(x-hw,h/2,z,1.6,h,d,wall,{fixed:true});addBrick(x+hw,h/2,z,1.6,h,d,wall,{fixed:true});
+      var gw=(w-6)/2;
+      addBrick(x-hw+gw/2,h/2,z+hd,gw,h,1.6,wall,{fixed:true});addBrick(x+hw-gw/2,h/2,z+hd,gw,h,1.6,wall,{fixed:true});addBrick(x,h-1.5,z+hd,6,3,1.6,wall,{fixed:true});
+      addBrick(x,h+0.8,z,w+2,1.6,d+2,roof,{fixed:true});
+      addBrick(x,0.25,z,w-2,0.5,d-2,'#c9b79a',{fixed:true});
+      if(name)makeSign(name,sub||'',x,z+hd+4,0);
+    }
+    var wc=['#f2e3c6','#e8a0a0','#a9d3f0','#cfe8b0','#f5cd30','#d9b3ff'],rc=['#c4281c','#0d69ac','#7c4a2f','#287f47','#6b327c'];
+    /* houses along the north side */
+    for(i=0;i<7;i++){var hx=-135+i*45;building(hx,-40,22,20,9,wc[i%6],rc[i%5],'HOUSE '+(i+1),'Home sweet home',0);
+      addBrick(hx-5,1.5,-46,5,3,3,'#7c5c46',{fixed:true});addBrick(hx+5,1,-46,3,2,3,'#a47a52',{fixed:true});addBrick(hx+6,0.6,-30,10,1.2,3,'#287f47',{fixed:true});}
+    /* shops and job buildings along the south side */
+    var shops=[['PIZZA PLACE','Job: deliver pizza',-120,'#c4281c','#f2f3f3'],['CAFE','Job: barista',-75,'#7c5c46','#e9d9b8'],['GROCERY','Job: stock shelves',-30,'#287f47','#f2f3f3'],['BANK','Job: teller',15,'#0d69ac','#a3a2a5'],['HOSPITAL','Job: nurse',60,'#f2f3f3','#c4281c'],['SCHOOL','Job: teacher',105,'#da8541','#0d69ac']];
+    shops.forEach(function(s,k){
+      var sx=s[2],sz=34;
+      building(sx,sz,30,24,11,s[3],s[4],s[0],s[1],0);
+      /* counter + shelves inside */
+      addBrick(sx,1.5,sz-6,16,3,2.4,'#7c5c46',{fixed:true});
+      addBrick(sx-10,2,sz-2,2,4,10,'#a47a52',{fixed:true});addBrick(sx+10,2,sz-2,2,4,10,'#a47a52',{fixed:true});
+      /* work pad: coins appear here again and again, that is the job */
+      for(var q=0;q<3;q++)addCoin(sx-6+q*6,2.6,sz+3);
+      coinSpots.push([sx-6,2.6,sz+3],[sx,2.6,sz+3],[sx+6,2.6,sz+3]);
+      addBrick(sx,0.35,sz+3,22,0.2,5,'#f5cd30',{fixed:true,noshadow:true});
+    });
+    /* park with pond in the middle-east */
+    plat(-20,0.15,-80+0,0.1,0.1,RD);
+    addBrick(30,0.2,-120,50,0.4,36,'#3d8fd1',{fixed:true});
+    for(i=0;i<10;i++){var a=i/10*6.283;addBrick(30+Math.cos(a)*28,0.9,-120+Math.sin(a)*21,2,1.8,2,'#8d8f96',{fixed:true});}
+    trees(5,26,50,200,function(x,z){return Math.abs(z)<14||Math.abs(x+70)<14||Math.abs(x-70)<14||(z>10&&z<60)||(z<-30&&z>-100&&Math.abs(x)<170);});
+    for(i=0;i<8;i++){var bx=-130+i*38;addBrick(bx,1,-92,5,2,2,'#7c5c46',{fixed:true});addBrick(bx,2.2,-93,5,2.2,0.6,'#7c5c46',{fixed:true});}
+    /* street lamps */
+    for(i=-150;i<=150;i+=50){addBrick(i,4,9,0.8,8,0.8,'#555a66',{fixed:true});addBrick(i,8.4,9,2.4,0.8,2.4,'#fff3a0',{fixed:true});}
+    makeSign('PLANETBURG','Work a job, earn coins, hang out!',0,-12,0);
+    makeSign('JOBS','Stand on the yellow pads to work',-30,22,0);
+    scatterCoins(9,12,20,140,2.4);
+    return {spawn:[0,0.6,12]};
+  },
 
   plaza:function(){
     var i,j;setNight();
@@ -877,6 +924,7 @@ function obbyLevel(level){
   return {spawn:START};
 }
 var BUILTIN=[
+  {id:'burg',n:'PlanetBurg',d:'A cozy town to live in: houses, a pizza place, cafe, grocery, bank, hospital and school. Work a job on the yellow pads to earn coins, then hang out with friends.',sky:'#7cc4ff',gr:'#5bb552',br:['#c4281c','#0d69ac','#f5cd30','#287f47','#da8541']},
   {id:'plaza',n:'PlanetBlox Plaza',d:'The PlanetBlox hub at night. A giant planet in the sky, a glowing hall, a fountain and a control tower to climb. Meet friends here.',sky:'#050b1e',gr:'#3f9b3a',br:['#0d69ac','#a3a2a5','#46a0ff','#287f47','#f5cd30']},
   {id:'base',n:'Classic Baseplate',d:'A big green baseplate with a spawn pad. Build anything you like and collect coins.',sky:'#7cc4ff',gr:'#3f9b3a',br:['#c4281c','#f5cd30','#7c5c46','#287f47','#0d69ac']},
   {id:'obby',n:'Obby Run',d:'Hop across stones, dodge red bricks and reach the gold pad.',sky:'#7cc4ff',gr:'#ff3b1f',br:['#f5cd30','#da8541','#287f47','#6b327c','#0d69ac']},
@@ -1577,7 +1625,7 @@ function updatePlayer(dt){
   var n,k;
   for(n=coins.length-1;n>=0;n--){
     var c=coins[n],cx=c.x-me.pos.x,cy=c.y-(me.pos.y+2.5),cz=c.z-me.pos.z;
-    if(cx*cx+cy*cy+cz*cz<6.5){scene.remove(c.m);coins.splice(n,1);me.points+=5;boardDirty=true;sfx.coin();onCoinTaken();}
+    if(cx*cx+cy*cy+cz*cz<6.5){scene.remove(c.m);coins.splice(n,1);if(G.id==='burg'&&coinSpots.length){var sp0=[c.x,c.y,c.z];setTimeout(function(){if(G.id==='burg')addCoin(sp0[0],sp0[1],sp0[2]);},6000);}me.points+=5;boardDirty=true;sfx.coin();onCoinTaken();}
   }
   if(G.studio)return;
   for(n=0;n<bricks.length;n++){
