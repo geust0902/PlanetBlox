@@ -388,6 +388,95 @@ function like(c, m) {
   const x = gstat(g); if (x.l[c.uid]) delete x.l[c.uid]; else { x.l[c.uid] = 1; award(c.uid, 'liker'); }
   saveSoon(); reply(c, m, true, null, { l: Object.keys(x.l).length, me: !!x.l[c.uid] });
 }
+
+/* ---------- social platform: groups, forums, messages, news, favorites, leaderboards, game passes, developer hub ---------- */
+function S() { const x = store.soc || (store.soc = {}); x.groups = x.groups || {}; x.threads = x.threads || []; x.inbox = x.inbox || {}; x.news = x.news || []; x.favs = x.favs || {}; x.passes = x.passes || {}; x.dev = x.dev || {}; x.seq = x.seq || 1; return x; }
+const lim = new Map();
+function slow(c, k, ms) { const key = c.uid + k, n = Date.now(); if (n - (lim.get(key) || 0) < ms) return true; lim.set(key, n); return false; }
+const cln = (t, n) => filterText(String(t == null ? '' : t).replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n));
+const FCATS = { general: 'General', games: 'Games', help: 'Help', feedback: 'Feedback', creators: 'Creators', news: 'Community News' };
+function myGames(uid) { const d = store.docs['games/' + uid]; return (d && Array.isArray(d.list)) ? d.list.filter(g => g && g.id) : []; }
+function gameOwner(gid) { for (const k of Object.keys(store.docs)) if (k.startsWith('games/') && Array.isArray(store.docs[k].list) && store.docs[k].list.some(g => g && g.id === gid)) return k.slice(6); return null; }
+function inboxPush(uid, from, subj, body) { const S1 = S(); const a = S1.inbox[uid] || (S1.inbox[uid] = []); a.unshift({ id: S1.seq++, from, subj: cln(subj, 60), body: cln(body, 600), ts: Date.now(), read: false }); if (a.length > 100) a.length = 100; clients.forEach(o => { if (o.uid === uid) send(o, { t: 'note', text: 'New message from ' + from }); }); }
+function gview(g, uid) { return { id: g.id, n: g.n, d: g.d, o: g.o, mc: Object.keys(g.m).length, me: g.m[uid] || 0 }; }
+function soc(c, m) {
+  const X = S(), op = String(m.op || ''), me = c.uid, name = me ? nameOf(me) : null, lv = me ? roleLevel(me) : 0;
+  const R = (d) => reply(c, m, true, null, d), E = (e) => reply(c, m, false, e);
+  const needUser = ['gcreate', 'gjoin', 'gleave', 'gpost', 'gdelpost', 'gsetrank', 'gdesc', 'gkick', 'fnew', 'freply', 'fmod', 'msend', 'mread', 'mdel', 'favtoggle', 'pcreate', 'pdelete', 'pbuy', 'newspost', 'newsdel', 'minbox'];
+  if (needUser.includes(op) && !me) return E('not_signed_in');
+  switch (op) {
+    /* ---- groups (ranks: 1 member, 50 officer, 255 owner) ---- */
+    case 'gcreate': {
+      const n = cln(m.name, 30), d = cln(m.desc, 300); if (n.length < 3) return E('invalid_argument');
+      if (Object.values(X.groups).some(g => g.n.toLowerCase() === n.toLowerCase())) return E('name_taken');
+      if (Object.values(X.groups).filter(g => g.o === me).length >= 3) return E('too_many_groups');
+      const w = wallet(me); if (w.coins < 100) return E('not_enough_coins'); w.coins -= 100; pushWallet(me);
+      const id = 'g' + (X.seq++); X.groups[id] = { id, n, d, o: me, m: { [me]: 255 }, wall: [], ts: Date.now() }; saveSoon(); return R({ id });
+    }
+    case 'glist': {
+      const q = String(m.q || '').toLowerCase(); const out = Object.values(X.groups).filter(g => !q || g.n.toLowerCase().includes(q)).sort((a, b) => Object.keys(b.m).length - Object.keys(a.m).length).slice(0, 40).map(g => gview(g, me)); return R(out);
+    }
+    case 'gget': {
+      const g = X.groups[m.x]; if (!g) return E('not_found');
+      const members = Object.keys(g.m).map(u => ({ n: nameOf(u) || '?', r: g.m[u] })).sort((a, b) => b.r - a.r).slice(0, 60);
+      return R({ g: gview(g, me), owner: nameOf(g.o), members, wall: g.wall.slice(0, 30).map(p => ({ id: p.id, n: p.n, t: p.t, ts: p.ts })) });
+    }
+    case 'gjoin': { const g = X.groups[m.x]; if (!g) return E('not_found'); if (g.m[me]) return E('already'); if (Object.values(X.groups).filter(x => x.m[me]).length >= 10) return E('too_many_groups'); g.m[me] = 1; saveSoon(); return R(); }
+    case 'gleave': { const g = X.groups[m.x]; if (!g || !g.m[me]) return E('not_found'); if (g.o === me) return E('owner_cannot_leave'); delete g.m[me]; saveSoon(); return R(); }
+    case 'gpost': { const g = X.groups[m.x]; if (!g || !g.m[me]) return E('not_member'); if (slow(c, 'gp', 3000)) return E('slow_down'); const t = cln(m.text, 200); if (!t) return E('invalid_argument'); g.wall.unshift({ id: X.seq++, u: me, n: name, t, ts: Date.now() }); if (g.wall.length > 60) g.wall.length = 60; saveSoon(); return R(); }
+    case 'gdelpost': { const g = X.groups[m.x]; if (!g) return E('not_found'); const i = g.wall.findIndex(p => p.id === m.post); if (i < 0) return E('not_found'); if (g.wall[i].u !== me && (g.m[me] || 0) < 50 && lv < 2) return E('no_permission'); g.wall.splice(i, 1); saveSoon(); return R(); }
+    case 'gsetrank': { const g = X.groups[m.x]; if (!g) return E('not_found'); if (g.o !== me && lv < 3) return E('no_permission'); const u = store.users[String(m.user || '').toLowerCase()]; if (!u || !g.m[u.uid] || u.uid === g.o) return E('not_found'); const r = m.rank === 'officer' ? 50 : 1; g.m[u.uid] = r; saveSoon(); return R(); }
+    case 'gkick': { const g = X.groups[m.x]; if (!g) return E('not_found'); const u = store.users[String(m.user || '').toLowerCase()]; if (!u || !g.m[u.uid] || u.uid === g.o) return E('not_found'); if ((g.m[me] || 0) <= g.m[u.uid] && lv < 3) return E('no_permission'); if ((g.m[me] || 0) < 50 && lv < 3) return E('no_permission'); delete g.m[u.uid]; saveSoon(); return R(); }
+    case 'gdesc': { const g = X.groups[m.x]; if (!g) return E('not_found'); if (g.o !== me && lv < 3) return E('no_permission'); g.d = cln(m.desc, 300); saveSoon(); return R(); }
+    /* ---- forums ---- */
+    case 'fcats': return R(Object.keys(FCATS).map(k => ({ id: k, n: FCATS[k], c: X.threads.filter(t => t.c === k).length })));
+    case 'fthreads': { const cat = String(m.cat || ''); if (!FCATS[cat]) return E('invalid_argument'); const a = X.threads.filter(t => t.c === cat).sort((a, b) => (b.pin ? 1 : 0) - (a.pin ? 1 : 0) || b.last - a.last).slice(0, 40); return R(a.map(t => ({ id: t.id, t: t.t, n: t.n, r: t.p.length - 1, last: t.last, pin: !!t.pin, lock: !!t.lock }))); }
+    case 'fthread': { const t = X.threads.find(x => x.id === m.x); if (!t) return E('not_found'); return R({ id: t.id, t: t.t, c: t.c, pin: !!t.pin, lock: !!t.lock, posts: t.p.slice(0, 80).map((p, i) => ({ i, n: p.n, t: p.t, ts: p.ts, role: roleLevel(p.u) })) }); }
+    case 'fnew': { const cat = String(m.cat || ''); if (!FCATS[cat]) return E('invalid_argument'); if (cat === 'news' && lv < 2) return E('no_permission'); if (slow(c, 'fn', 20000)) return E('slow_down'); const title = cln(m.title, 70), text = cln(m.text, 800); if (title.length < 3 || !text) return E('invalid_argument'); const id = X.seq++; X.threads.push({ id, c: cat, t: title, n: name, u: me, p: [{ u: me, n: name, t: text, ts: Date.now() }], last: Date.now() }); if (X.threads.length > 600) X.threads.shift(); saveSoon(); return R({ id }); }
+    case 'freply': { const t = X.threads.find(x => x.id === m.x); if (!t) return E('not_found'); if (t.lock && lv < 1) return E('locked'); if (slow(c, 'fr', 5000)) return E('slow_down'); const text = cln(m.text, 800); if (!text) return E('invalid_argument'); if (t.p.length >= 200) return E('thread_full'); t.p.push({ u: me, n: name, t: text, ts: Date.now() }); t.last = Date.now(); saveSoon(); return R(); }
+    case 'fmod': { if (lv < 1) return E('no_permission'); const i = X.threads.findIndex(x => x.id === m.x); if (i < 0) return E('not_found'); const t = X.threads[i]; if (m.act === 'delete') X.threads.splice(i, 1); else if (m.act === 'pin' && lv >= 2) t.pin = !t.pin; else if (m.act === 'lock') t.lock = !t.lock; else if (m.act === 'delpost' && t.p[m.post | 0] && (m.post | 0) > 0) t.p.splice(m.post | 0, 1); else return E('no_permission'); saveSoon(); return R(); }
+    /* ---- messages ---- */
+    case 'msend': { const u = store.users[String(m.to || '').toLowerCase()]; if (!u || u.uid === me) return E('not_found'); if (slow(c, 'ms', 8000)) return E('slow_down'); const subj = cln(m.subj, 60) || '(no subject)', body = cln(m.body, 600); if (!body) return E('invalid_argument'); inboxPush(u.uid, name, subj, body); saveSoon(); return R(); }
+    case 'minbox': { const a = X.inbox[me] || []; return R(a.slice(0, 60)); }
+    case 'mread': { (X.inbox[me] || []).forEach(x => { if (x.id === m.x) x.read = true; }); saveSoon(); return R(); }
+    case 'mdel': X.inbox[me] = (X.inbox[me] || []).filter(x => x.id !== m.x); saveSoon(); return R();
+    case 'munread': return R({ n: me ? (X.inbox[me] || []).filter(x => !x.read).length : 0 });
+    /* ---- news ---- */
+    case 'news': return R(X.news.slice(0, 20));
+    case 'newspost': { if (lv < 3) return E('no_permission'); const t = cln(m.title, 70), b = cln(m.body, 1000); if (t.length < 3 || !b) return E('invalid_argument'); X.news.unshift({ id: X.seq++, t, b, by: name, ts: Date.now() }); if (X.news.length > 40) X.news.length = 40; saveSoon(); return R(); }
+    case 'newsdel': { if (lv < 3) return E('no_permission'); X.news = X.news.filter(n => n.id !== m.x); saveSoon(); return R(); }
+    /* ---- favorites ---- */
+    case 'favs': return R(me ? (X.favs[me] || []) : []);
+    case 'favtoggle': { const g = String(m.game || ''); if (!/^[a-z0-9]{1,16}$/.test(g)) return E('invalid_argument'); const a = X.favs[me] || (X.favs[me] = []); const i = a.indexOf(g); if (i >= 0) a.splice(i, 1); else if (a.length < 100) a.push(g); saveSoon(); return R(a); }
+    /* ---- leaderboards ---- */
+    case 'board': {
+      const rows = Object.keys(store.wallets).map(u => { const w = store.wallets[u]; return { n: nameOf(u), wins: (w.st && w.st.wins) || 0, coins: (w.st && w.st.coins) || 0, badges: (w.badges || []).length, items: (w.owned || []).length }; }).filter(r => r.n);
+      const top = k => rows.slice().sort((a, b) => b[k] - a[k]).filter(r => r[k] > 0).slice(0, 10).map(r => ({ n: r.n, v: r[k] }));
+      const games = Object.keys(store.gstats).map(g => ({ g, p: store.gstats[g].p || 0, l: Object.keys(store.gstats[g].l || {}).length })).sort((a, b) => b.p - a.p).slice(0, 10);
+      return R({ wins: top('wins'), coins: top('coins'), badges: top('badges'), items: top('items'), games });
+    }
+    /* ---- game passes ---- */
+    case 'plist': { const g = String(m.game || ''); const a = X.passes[g] || []; const w = me ? wallet(me) : { passes: [] }; return R(a.map(p => ({ id: p.id, n: p.n, price: p.price, own: (w.passes || []).includes(g + ':' + p.id) }))); }
+    case 'pcreate': { const g = String(m.game || ''); if (!myGames(me).some(x => x.id === g)) return E('not_your_game'); const a = X.passes[g] || (X.passes[g] = []); if (a.length >= 5) return E('too_many'); const n = cln(m.name, 30), price = m.price | 0; if (n.length < 2 || price < 1 || price > 5000) return E('invalid_argument'); a.push({ id: 'p' + (X.seq++), n, price }); saveSoon(); return R(); }
+    case 'pdelete': { const g = String(m.game || ''); if (!myGames(me).some(x => x.id === g)) return E('not_your_game'); X.passes[g] = (X.passes[g] || []).filter(p => p.id !== m.pass); saveSoon(); return R(); }
+    case 'pbuy': {
+      const g = String(m.game || ''), p = (X.passes[g] || []).find(x => x.id === m.pass); if (!p) return E('not_found');
+      const w = wallet(me); w.passes = w.passes || []; const key = g + ':' + p.id; if (w.passes.includes(key)) return E('already_owned');
+      if (w.coins < p.price) return E('not_enough_coins');
+      const ow = gameOwner(g); w.coins -= p.price; w.passes.push(key);
+      if (ow && ow !== me) { const cut = Math.floor(p.price * 0.9); wallet(ow).coins += cut; const d = X.dev[ow] || (X.dev[ow] = { earned: 0, sales: 0 }); d.earned += cut; d.sales++; pushWallet(ow); inboxPush(ow, 'PlanetBlox', 'Game pass sold', name + ' bought "' + p.n + '" and you earned ' + cut + ' coins.'); }
+      saveSoon(); pushWallet(me); return R();
+    }
+    /* ---- developer hub ---- */
+    case 'dev': {
+      if (!me) return E('not_signed_in');
+      const games = myGames(me).map(g => { const st = store.gstats[g.id] || { p: 0, l: {} }; return { id: g.id, n: g.n || g.id, plays: st.p || 0, likes: Object.keys(st.l || {}).length, passes: (X.passes[g.id] || []).map(p => ({ id: p.id, n: p.n, price: p.price })) }; });
+      return R({ games, earned: (X.dev[me] || {}).earned || 0, sales: (X.dev[me] || {}).sales || 0 });
+    }
+    case 'mypasses': { const w = me ? wallet(me) : { passes: [] }; return R(w.passes || []); }
+  }
+  return E('invalid_argument');
+}
 const BAD = ['fuck', 'shit', 'bitch', 'asshole', 'dick', 'pussy', 'cunt', 'nigg', 'fag', 'slut', 'whore', 'porn', 'rape'];
 function filterText(t) {
   t = String(t).slice(0, 140);
@@ -614,6 +703,7 @@ function onText(c, s) {
     case 'logout': if (m.token) { delete store.tokens[m.token]; saveSoon(); } c.uid = null; sendWallet(c); c.subs.forEach((sub, sid) => pushSub(c, sid, sub)); return;
     case 'join': if (store.maint && m.room !== '_lobby' && !(c.uid && isMod(c.uid))) { send(c, { t: 'maint', on: true, music: !!store.maintMusic, msg: store.maintMsg || '', by: store.maintBy || '' }); return; } if (typeof m.room === 'string' && /^[A-Za-z0-9_\-]{1,64}$/.test(m.room) && !c.rooms.has(m.room)) { joinRoom(c, m.room); const gj = /^pb-([a-z0-9]{1,16})-/.exec(m.room); if (gj) { gstat(gj[1]).p++; saveSoon(); } } return;
     case 'trade': return trade(c, m);
+    case 'soc': return soc(c, m);
     case 'gstats': return gstatsAll(c, m);
     case 'like': return like(c, m);
     case 'leave': return leaveRoom(c, String(m.room));
