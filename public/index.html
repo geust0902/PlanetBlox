@@ -260,6 +260,14 @@ input[type=text],input[type=password],textarea{cursor:text}
 .site input:focus-visible,.site select:focus-visible,.site textarea:focus-visible,.nav button:focus-visible,.play:focus-visible,.tile:focus-visible{outline:2px solid #00a2ff}
 .sett input[type=range]{accent-color:#00a2ff}
 #loading{background:#e3e3e3}
+.hello{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;background:#fff;border:1px solid #c3c3c3;border-radius:3px;padding:14px 16px}
+.hello h1{margin:0;font:600 28px 'Source Sans Pro',Arial,sans-serif;color:#393b3d}
+.hrow .tiles.hscroll{display:flex;overflow-x:auto;gap:12px;padding-bottom:6px}
+.hrow .tiles.hscroll .tile{flex:0 0 150px;border:0;background:transparent;padding:0}
+.hrow .tiles.hscroll .tile .th{height:150px;border:1px solid #c3c3c3;border-radius:3px}
+.hrow .tiles.hscroll .tile b{color:#393b3d;font-size:15px;margin-top:4px}
+.hrow .tiles.hscroll .tile:hover b{color:#00a2ff}
+.hrow .tiles.hscroll .tile:hover{background:transparent}
 </style>
 <canvas id="c" aria-label="Game world"></canvas>
 <div id="tags"></div>
@@ -322,15 +330,11 @@ input[type=text],input[type=password],textarea{cursor:text}
     </div>
 
     <div class="pg show" id="pg-home">
-      <div class="bps">
-        <div class="bp b"><b>BUILD</b><span>Stack bricks into towers, houses and whole games.</span></div>
-        <div class="bp p"><b>PLAY</b><span>Hop into any game with other players online.</span></div>
-        <div class="bp s"><b>SHARE</b><span>Publish your game and add friends to play together.</span></div>
-      </div>
-      <div class="cta"><button class="play" id="playBtn">Play</button><span id="homeNote" class="muted"></span></div>
+      <div class="hello"><h1 id="helloName">Hello!</h1><div class="cta"><button class="play" id="playBtn">Play</button><span id="homeNote" class="muted"></span></div></div>
+      <div class="box hrow"><h2>Recommended for You</h2><div class="pad"><div class="tiles hscroll" id="featTiles"></div></div></div>
       <div class="cols">
         <div class="col">
-          <div class="box"><h2>Featured Games</h2><div class="pad"><div class="tiles" id="featTiles"></div></div></div>
+          <div class="box"><h2>What you can do</h2><div class="pad"><p><b>Play</b> any game with other players online.</p><p><b>Build</b> towers, houses and whole games in Develop.</p><p><b>Share</b> your game and add friends to play together.</p></div></div>
         </div>
         <div class="col">
           <div class="box"><h2>Daily Rewards and Quests</h2><div class="pad" id="dailyBox"><p class="muted">Log in to earn daily rewards.</p></div></div>
@@ -2242,9 +2246,10 @@ function renderDaily(){
 }
 function renderHome(){
   renderDaily();
+  $('helloName').textContent='Hello, '+(acct.mode==='user'||acct.mode==='guest'?acct.name:'there')+'!';
   var ft=$('featTiles');ft.textContent='';
-  BUILTIN.slice(0,4).forEach(function(g){ft.appendChild(tileEl(g,'builtin'));});
-  comm.slice(0,2).forEach(function(g){ft.appendChild(tileEl(g,'comm'));});
+  BUILTIN.slice(0,12).forEach(function(g){ft.appendChild(tileEl(g,'builtin'));});
+  comm.slice(0,6).forEach(function(g){ft.appendChild(tileEl(g,'comm'));});
   $('homeNote').textContent=net.state==='on'?'Online servers are ready.':net.state==='off'?'Online servers are not available here. Play starts a solo game.':'Connecting to servers...';
   var fo=$('friendsOnline');fo.textContent='';
   if(acct.mode!=='user'){fo.appendChild(el('p','muted',acct.mode==='guest'?'Log in with an account to add friends.':'Log in to see your friends.'));return;}
