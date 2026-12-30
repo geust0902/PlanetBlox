@@ -338,6 +338,53 @@ label.f{color:#bdbebe}
 .site.light .mcard h2 .x{background:#e3e6e8;color:#111}
 .site.light .gbtn{color:#111}.site.light .gbtn.on{background:#e6ecff;border:2px solid #335fff}
 .site.light label.f{color:#535353}
+
+/* ---- polish pass ---- */
+.page{max-width:1240px}
+.hd{padding:10px 20px}.wm{width:min(240px,60vw)}
+.hero{position:relative;overflow:hidden;border-radius:12px;padding:30px 32px;background:linear-gradient(120deg,#1d2a5c 0%,#335fff 60%,#6a8bff 100%);color:#fff;display:flex;justify-content:space-between;align-items:center;min-height:190px}
+.heroTxt{position:relative;z-index:2;max-width:560px;display:flex;flex-direction:column;gap:6px}
+.heroTxt small{font:700 12px 'Builder Sans',Arial,sans-serif;letter-spacing:.12em;text-transform:uppercase;opacity:.8}
+.heroTxt h1{margin:0;font:800 40px 'Builder Sans','Source Sans Pro',Arial,sans-serif;overflow-wrap:anywhere}
+.heroTxt p{margin:0 0 8px;opacity:.9;font-size:16px}
+.hero .play{background:#fff;color:#1d2a5c;box-shadow:0 4px 14px rgba(0,0,0,.25);border-radius:10px}
+.hero .play:hover{background:#eef2ff}
+.hero .muted{color:rgba(255,255,255,.8)}
+.heroArt{position:absolute;right:0;top:0;bottom:0;width:45%;z-index:1}
+.heroArt i{position:absolute;display:block;border-radius:6px;background:rgba(255,255,255,.16);border:2px solid rgba(255,255,255,.35);transform:rotate(-8deg)}
+.heroArt i:nth-child(1){right:60px;top:26px;width:90px;height:60px;background:#ffd21f;border-color:#fff}
+.heroArt i:nth-child(2){right:170px;top:90px;width:70px;height:70px;background:#ff5a4a;border-color:#fff;transform:rotate(10deg)}
+.heroArt i:nth-child(3){right:40px;top:110px;width:110px;height:50px;background:#2fd06a;border-color:#fff;transform:rotate(-3deg)}
+.heroArt i:nth-child(4){right:230px;top:18px;width:46px;height:46px;border-radius:50%;background:rgba(255,255,255,.3)}
+.play{box-shadow:none}
+.hero .play{box-shadow:0 4px 14px rgba(0,0,0,.25)}
+.hrow.box h2{padding-left:4px}
+.hrow .pad{padding:6px 4px}
+.hrow .tiles.hscroll{scrollbar-width:thin;scrollbar-color:#393b3d transparent}
+.hrow .tiles.hscroll .tile{flex:0 0 168px;transition:transform .15s}
+.hrow .tiles.hscroll .tile:hover{transform:translateY(-4px)}
+.hrow .tiles.hscroll .tile .th{height:168px;box-shadow:0 4px 14px rgba(0,0,0,.35)}
+.hrow .tiles.hscroll .tile .th::after{content:"\25B6";position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:34px;color:#fff;background:rgba(0,0,0,.35);opacity:0;transition:opacity .15s}
+.hrow .tiles.hscroll .tile:hover .th::after{opacity:1}
+.nav{border-radius:0 0 0 12px}
+.nav button{display:flex;align-items:center;gap:12px;font-size:16px}
+.nav button::before{content:"\25CF";font-size:14px;width:20px;text-align:center;color:#8f9094}
+.nav button[data-pg=home]::before{content:"\2302"}.nav button[data-pg=games]::before{content:"\25B6"}.nav button[data-pg=shop]::before{content:"\1F6D2"}
+.nav button[data-pg=inv]::before{content:"\1F392"}.nav button[data-pg=friends]::before{content:"\1F465"}.nav button[data-pg=groups]::before{content:"\1F3F7"}
+.nav button[data-pg=forums]::before{content:"\1F4AC"}.nav button[data-pg=msgs]::before{content:"\2709"}.nav button[data-pg=boards]::before{content:"\1F3C6"}
+.nav button[data-pg=news]::before{content:"\1F4F0"}.nav button[data-pg=create]::before{content:"\1F528"}.nav button[data-pg=items]::before{content:"\2B50"}.nav button[data-pg=help]::before{content:"\2753"}
+.nav button.cur{box-shadow:inset 3px 0 0 #335fff}
+.site input[type=password]{background:#121215;color:#fff;border:1px solid #393b3d;border-radius:var(--r22);padding:6px 8px;font:14px Arial,sans-serif;width:100%}
+.site.light input[type=password]{background:#fff;color:#111;border-color:#c3c3c3}
+.site.light .hero{box-shadow:0 4px 18px rgba(51,95,255,.3)}
+.site.light .nav button::before{color:#8f9094}
+.site.light .nav button.cur{box-shadow:inset 3px 0 0 #335fff}
+.box{box-shadow:0 2px 10px rgba(0,0,0,.25)}
+.site.light .box{box-shadow:0 1px 4px rgba(0,0,0,.08)}
+button[hidden]{display:none!important}
+.site.light .strip div,.site.light .strip span{color:#535353}
+.site.light .hrow.box{box-shadow:none}
+@media (max-width:760px){.hero{padding:22px 20px}.heroTxt h1{font-size:30px}.heroArt{opacity:.35}}
 </style>
 <canvas id="c" aria-label="Game world"></canvas>
 <div id="tags"></div>
@@ -400,8 +447,9 @@ label.f{color:#bdbebe}
     </div>
 
     <div class="pg show" id="pg-home">
-      <div class="hello"><h1 id="helloName">Hello!</h1><div class="cta"><button class="play" id="playBtn">Play</button><span id="homeNote" class="muted"></span></div></div>
+      <div class="hero"><div class="heroTxt"><small>Welcome back</small><h1 id="helloName">Hello!</h1><p>Jump into a game, build your own, or hang out with friends.</p><div class="cta"><button class="play" id="playBtn">Play</button><span id="homeNote" class="muted"></span></div></div><div class="heroArt" aria-hidden="true"><i></i><i></i><i></i><i></i></div></div>
       <div class="box hrow"><h2>Recommended for You</h2><div class="pad"><div class="tiles hscroll" id="featTiles"></div></div></div>
+      <div class="box hrow"><h2>Community Games</h2><div class="pad"><div class="tiles hscroll" id="commTiles"></div></div></div>
       <div class="cols">
         <div class="col">
           <div class="box"><h2>What you can do</h2><div class="pad"><p><b>Play</b> any game with other players online.</p><p><b>Build</b> towers, houses and whole games in Develop.</p><p><b>Share</b> your game and add friends to play together.</p></div></div>
@@ -2319,7 +2367,7 @@ function renderHome(){
   $('helloName').textContent='Hello, '+(acct.mode==='user'||acct.mode==='guest'?acct.name:'there')+'!';
   var ft=$('featTiles');ft.textContent='';
   BUILTIN.slice(0,12).forEach(function(g){ft.appendChild(tileEl(g,'builtin'));});
-  comm.slice(0,6).forEach(function(g){ft.appendChild(tileEl(g,'comm'));});
+  var ct=$('commTiles');ct.textContent='';comm.slice(0,12).forEach(function(g){ct.appendChild(tileEl(g,'comm'));});if(!comm.length){var np=el('p','muted','No community games yet. Make one in Develop!');ct.appendChild(np);}
   $('homeNote').textContent=net.state==='on'?'Online servers are ready.':net.state==='off'?'Online servers are not available here. Play starts a solo game.':'Connecting to servers...';
   var fo=$('friendsOnline');fo.textContent='';
   if(acct.mode!=='user'){fo.appendChild(el('p','muted',acct.mode==='guest'?'Log in with an account to add friends.':'Log in to see your friends.'));return;}
@@ -3140,8 +3188,8 @@ requestAnimationFrame(frame);
 })();
 
 
-(function(){var b=document.getElementById('themeBtn'),st=document.querySelector('.site');if(!b||!st)return;
-function ap(l){st.classList.toggle('light',l);b.textContent=l?'Dark theme':'Light theme';}
+(function(){var b=document.getElementById('themeBtn'),st=document.querySelectorAll('.site');if(!b||!st.length)return;
+function ap(l){st.forEach(function(x){x.classList.toggle('light',l);});b.textContent=l?'Dark theme':'Light theme';}
 var l=false;try{l=localStorage.getItem('pbtheme')==='light';}catch(e){}ap(l);
 b.onclick=function(){l=!l;ap(l);try{localStorage.setItem('pbtheme',l?'light':'dark');}catch(e){}};})();
 </script>
