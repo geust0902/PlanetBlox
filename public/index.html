@@ -268,6 +268,54 @@ input[type=text],input[type=password],textarea{cursor:text}
 .hrow .tiles.hscroll .tile b{color:#393b3d;font-size:15px;margin-top:4px}
 .hrow .tiles.hscroll .tile:hover b{color:#00a2ff}
 .hrow .tiles.hscroll .tile:hover{background:transparent}
+/* ---------- 2022-style website: dark theme, left sidebar, rounded cards, blue buttons ---------- */
+:root{--r22:8px}
+.site{background:#121215;color:#f7f7f8;font-family:'Builder Sans','Source Sans Pro','Helvetica Neue',Arial,sans-serif;font-size:15px}
+.strip{background:#191a1f;border-bottom:1px solid #2a2c33}
+.page,.lgcard{background:#121215;border:0;border-radius:0;box-shadow:none;max-width:1100px}
+.lgcard{background:#191a1f;border:1px solid #2a2c33;border-radius:var(--r22)}
+.page{display:grid;grid-template-columns:200px minmax(0,1fr);grid-template-rows:auto 1fr auto;background:#121215}
+.hd{grid-column:1/-1;grid-row:1;background:#191a1f;border-bottom:1px solid #2a2c33}
+.tag2{color:#bdbebe}.tag2 small{color:#8f9094}
+.nav{grid-column:1;grid-row:2;flex-direction:column;flex-wrap:nowrap;align-self:start;background:#191a1f;border:0;padding:12px 8px;gap:2px;position:sticky;top:0}
+.nav button{background:transparent;color:#bdbebe;border:0;border-radius:var(--r22);text-align:left;padding:10px 14px;font:600 15px 'Builder Sans','Source Sans Pro',Arial,sans-serif}
+.nav button:hover{background:#2a2c33;color:#fff}
+.nav button.cur{background:#2a2c33;color:#fff;border-bottom:0}
+.pg{grid-column:2;grid-row:2;padding:18px 20px 22px}
+.foot{grid-column:1/-1;grid-row:3;background:#191a1f;border-top:1px solid #2a2c33;color:#8f9094}
+@media (max-width:760px){.page{grid-template-columns:minmax(0,1fr)}.nav{grid-column:1;grid-row:2;flex-direction:row;flex-wrap:wrap;position:static}.pg{grid-column:1;grid-row:3}.foot{grid-row:4}}
+.hello{background:transparent;border:0;padding:0 0 4px}
+.hello h1{font:700 32px 'Builder Sans','Source Sans Pro',Arial,sans-serif;color:#fff}
+.play,.jbtn,.bp.b{background:#335fff;border:0;border-radius:var(--r22);color:#fff}
+.play{font:700 20px 'Builder Sans','Source Sans Pro',Arial,sans-serif;padding:10px 40px}
+.play:hover,.jbtn:hover:not(:disabled){background:#4f75ff}
+.jbtn.alt{background:#393b3d}.jbtn.alt:hover{background:#4a4c50!important}
+.jbtn.bad{background:#d43333;border:0}
+.jbtn:disabled{background:#393b3d;color:#8f9094;border:0}
+.box,.tile,.item,.gbtn,.mcard{background:#232527;border:0;border-radius:var(--r22);color:#f7f7f8}
+.box h2,.mcard h2{background:transparent;color:#fff;border-bottom:0;font:700 20px 'Builder Sans','Source Sans Pro',Arial,sans-serif;padding:14px 16px 4px}
+.mcard h2 .x{background:#393b3d;color:#fff}
+.mcard{box-shadow:0 8px 30px rgba(0,0,0,.6);font-family:'Builder Sans','Source Sans Pro',Arial,sans-serif}
+.tile:hover{background:#2c2e32}
+.tile b,.item b,.sn,.keys dt{color:#fff}
+.tile small,.muted,.sc,.foot{color:#8f9094}
+.news b{color:#8f9094}
+.srow{border-bottom:1px solid #2f3136}
+.site input[type=text],.site select,.site textarea{background:#121215;color:#fff;border:1px solid #393b3d;border-radius:var(--r22)}
+.hrow.box{background:transparent}
+.hrow .tiles.hscroll .tile{background:transparent}
+.hrow .tiles.hscroll .tile .th{border:0;border-radius:var(--r22);height:150px}
+.hrow .tiles.hscroll .tile b{color:#fff}
+.hrow .tiles.hscroll .tile:hover b{color:#8fa8ff}
+.tile .th{border:0;border-radius:6px}
+.gbtn.on{border:2px solid #335fff;background:#1d2a5c;color:#fff}
+.gbtn{color:#fff}
+.cs.on{box-shadow:0 0 0 3px #335fff}
+.sett input[type=range]{accent-color:#335fff}
+.site input:focus-visible,.site select:focus-visible,.site textarea:focus-visible,.nav button:focus-visible,.play:focus-visible,.tile:focus-visible{outline:2px solid #335fff}
+label.f{color:#bdbebe}
+#loading{background:#121215}
+.hd{color:#fff}
 </style>
 <canvas id="c" aria-label="Game world"></canvas>
 <div id="tags"></div>
